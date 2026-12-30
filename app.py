@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import socket
 import sys
 import threading
 import webbrowser
@@ -12,6 +13,27 @@ from pathlib import Path
 
 from backend import db
 from backend.server import create_server
+
+
+def _detect_lan_ip() -> str | None:
+    """Detecta la IPv4 local de la red (LAN/Wi-Fi) sin enviar tráfico real."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.connect(("10.255.255.255", 1))
+        ip = sock.getsockname()[0]
+        if ip and not ip.startswith("127."):
+            return ip
+    except OSError:
+        pass
+    finally:
+        sock.close()
+    try:
+        ip = socket.gethostbyname(socket.gethostname())
+        if ip and not ip.startswith("127."):
+            return ip
+    except OSError:
+        pass
+    return None
 
 
 def _open_browser_safe(url: str) -> None:
@@ -59,17 +81,25 @@ def main() -> None:
         seed_demo=not args.no_seed,
     )
     actual_host, actual_port = server.server_address[:2]
-    url = f"http://{actual_host}:{actual_port}/"
+    is_wildcard = actual_host in ("0.0.0.0", "::", "")
+    browser_url = f"http://127.0.0.1:{actual_port}/" if is_wildcard else f"http://{actual_host}:{actual_port}/"
+    lan_ip = _detect_lan_ip() if is_wildcard else None
 
     print("=" * 62)
     print("  Seguidor de Campaña — Vampiro: la Mascarada (V5 / V20)")
-    print(f"  Servidor activo en: {url}")
+    print(f"  Narrador (este PC): {browser_url}")
+    if is_wildcard:
+        if lan_ip:
+            print(f"  Móviles / /mesa:    http://{lan_ip}:{actual_port}/mesa")
+        else:
+            print(f"  Móviles / /mesa:    http://<TU_IP_LOCAL>:{actual_port}/mesa")
+        print(f"  Escuchando en:      {actual_host}:{actual_port}")
     print(f"  Base de datos:      {db_path}")
     print("  Pulsa Ctrl+C para detener el servidor.")
     print("=" * 62)
 
     if not args.no_browser:
-        threading.Timer(0.6, lambda: _open_browser_safe(url)).start()
+        threading.Timer(0.6, lambda: _open_browser_safe(browser_url)).start()
 
     try:
         server.serve_forever()

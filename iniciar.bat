@@ -4,9 +4,9 @@ cd /d "%~dp0"
 echo Iniciando Noctis Codex - Seguidor de Campana (Vampiro: la Mascarada)...
 where py >nul 2>nul
 if %errorlevel%==0 (
-  py app.py
+  py app.py %*
 ) else (
-  python app.py
+  python app.py %*
 )
 if errorlevel 1 (
   echo.
