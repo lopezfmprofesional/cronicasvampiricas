@@ -1,0 +1,248 @@
+// Vista: Consultor rápido de Tiradas de Acciones y Resumen de Disciplinas
+
+import { getEdition, getCharacters } from "../state.js";
+import { ACTION_CATEGORIES, ACTION_ROLLS, DISCIPLINES_SUMMARY } from "../reference_data.js";
+import { escapeHtml, getTraitValue } from "../utils.js";
+
+const refState = {
+  tab: "actions", // "actions" | "disciplines"
+  search: "",
+  category: "",
+  characterId: "",
+  discFilter: "",
+};
+
+function _norm(s) {
+  return String(s || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
+function calcPool(ch, attr, skillOrTrait, edition) {
+  if (!ch || (!attr && !skillOrTrait)) return null;
+  const parts = [];
+  let total = 0;
+  if (attr) {
+    const val = getTraitValue(ch, attr, edition);
+    parts.push(`${attr} (${val})`);
+    total += val;
+  }
+  if (skillOrTrait) {
+    const val = getTraitValue(ch, skillOrTrait, edition);
+    parts.push(`${skillOrTrait} (${val})`);
+    total += val;
+  }
+  if (total <= 0) return null;
+  return { total, text: `${parts.join(" + ")} = ${total} d10` };
+}
+
+export function renderReferenceView(container, ctx) {
+  const edition = getEdition();
+  const chars = getCharacters({ includeHidden: true });
+  const selectedChar = chars.find((c) => String(c.id) === String(refState.characterId)) || null;
+  const q = _norm(refState.search.trim());
+
+  let contentHtml = "";
+
+  if (refState.tab === "actions") {
+    const items = ACTION_ROLLS.filter((a) => {
+      if (refState.category && a.category !== refState.category) return false;
+      if (q) {
+        const info = edition === "V20" ? a.v20 : a.v5;
+        const hay = _norm(`${a.title} ${a.category} ${a.keywords} ${info.poolText} ${info.note || ""}`);
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if (!items.length) {
+      contentHtml = `<div class="empty-state"><h3>Sin coincidencias</h3><p>Prueba con palabras como «pelear», «perseguir», «mentir», «sigilo», «cazar» o «frenesí».</p></div>`;
+    } else {
+      contentHtml = `
+        <div class="grid-cards">
+          ${items.map((a) => {
+            const info = edition === "V20" ? a.v20 : a.v5;
+            const calc = calcPool(selectedChar, info.attr, info.skill, edition);
+            return `
+              <article class="card ref-card">
+                <div class="card-header" style="margin-bottom:6px">
+                  <div>
+                    <span class="badge badge-gold" style="margin-bottom:4px">${escapeHtml(a.category)}</span>
+                    <h3 style="font-size:0.98rem">${escapeHtml(a.title)}</h3>
+                  </div>
+                  <button
+                    class="btn btn-xs btn-crimson"
+                    data-ref-roll-title="${escapeHtml(a.title)}"
+                    data-ref-roll-pool="${calc ? calc.total : (selectedChar?.quick_pool || 5)}"
+                    data-ref-roll-diff="${edition === "V20" ? (info.difficulty || 6) : 3}"
+                    title="Abrir lanzador de dados"
+                  >⚄ Tirar</button>
+                </div>
+                <div class="ref-formula mono">${escapeHtml(info.poolText)}</div>
+                <div class="muted" style="font-size:0.78rem;margin:4px 0">
+                  ${edition === "V5"
+                    ? `<strong>Oposición / Dif.:</strong> ${escapeHtml(info.opposed || "Según situación")}`
+                    : `<strong>Dificultad típica:</strong> ${escapeHtml(String(info.difficulty || 6))}`}
+                </div>
+                ${calc ? `<div class="ref-calc mono">${escapeHtml(selectedChar.name)}: ${escapeHtml(calc.text)}</div>` : ""}
+                ${info.note ? `<p class="soft" style="font-size:0.8rem;margin:4px 0 0">${escapeHtml(info.note)}</p>` : ""}
+              </article>`;
+          }).join("")}
+        </div>`;
+    }
+  } else {
+    const discList = DISCIPLINES_SUMMARY[edition] || [];
+    const filteredDiscs = discList.filter((d) => {
+      if (refState.discFilter && d.name !== refState.discFilter) return false;
+      if (q) {
+        const powerText = d.powers.map((p) => `${p.name} ${p.roll} ${p.effect}`).join(" ");
+        const hay = _norm(`${d.name} ${d.clans} ${d.summary} ${powerText}`);
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if (!filteredDiscs.length) {
+      contentHtml = `<div class="empty-state"><h3>Sin disciplinas coincidentes</h3><p>Limpia el filtro para ver todas las disciplinas de ${edition}.</p></div>`;
+    } else {
+      contentHtml = `
+        <div class="grid-2" style="align-items:start">
+          ${filteredDiscs.map((d) => `
+            <article class="card ref-card">
+              <div class="card-header" style="margin-bottom:6px">
+                <div>
+                  <h3 style="font-size:1.05rem;color:var(--gold)">${escapeHtml(d.name)}</h3>
+                  <div class="muted" style="font-size:0.76rem">${escapeHtml(d.clans)} — ${escapeHtml(d.summary)}</div>
+                </div>
+              </div>
+              <table class="disc-table">
+                <thead>
+                  <tr>
+                    <th style="width:28px">Niv</th>
+                    <th>Poder</th>
+                    <th>Qué se tira</th>
+                    <th style="width:52px"></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${d.powers.map((p) => {
+                    const calc = calcPool(selectedChar, p.attr, p.trait, edition);
+                    const hasRoll = Boolean(p.attr || p.trait);
+                    return `
+                      <tr>
+                        <td class="mono text-gold">${p.level}</td>
+                        <td>
+                          <strong>${escapeHtml(p.name)}</strong>
+                          <div class="muted" style="font-size:0.73rem">${escapeHtml(p.effect)}</div>
+                        </td>
+                        <td>
+                          <div class="mono" style="font-size:0.76rem">${escapeHtml(p.roll)}</div>
+                          <div class="muted" style="font-size:0.71rem">Coste: ${escapeHtml(p.cost)}</div>
+                          ${calc ? `<div class="ref-calc-mini mono">${escapeHtml(calc.text)}</div>` : ""}
+                        </td>
+                        <td style="text-align:right">
+                          ${hasRoll ? `<button class="btn btn-xs btn-crimson" data-ref-roll-title="${escapeHtml(d.name)}: ${escapeHtml(p.name)}" data-ref-roll-pool="${calc ? calc.total : (selectedChar?.quick_pool || 5)}" data-ref-roll-diff="${edition === "V20" ? 6 : 3}" title="Lanzar">⚄</button>` : ""}
+                        </td>
+                      </tr>`;
+                  }).join("")}
+                </tbody>
+              </table>
+            </article>`).join("")}
+        </div>`;
+    }
+  }
+
+  const discNames = (DISCIPLINES_SUMMARY[edition] || []).map((d) => d.name);
+
+  container.innerHTML = `
+    <div class="view-header">
+      <div>
+        <h1>Referencia de Tiradas y Disciplinas (${edition})</h1>
+        <div class="view-header-sub">Consulta rápida en mesa: qué se tira en cada acción y resumen conciso de cada Disciplina.</div>
+      </div>
+      <div class="dice-mode-tabs" style="margin:0">
+        <button class="dice-tab ${refState.tab === "actions" ? "active" : ""}" data-reftab="actions">⚔ Tiradas de Acciones</button>
+        <button class="dice-tab ${refState.tab === "disciplines" ? "active" : ""}" data-reftab="disciplines">🩸 Resumen de Disciplinas</button>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <input
+        type="search"
+        id="ref-search"
+        placeholder="${refState.tab === "actions" ? "Buscar: pelear, perseguir, mentir, sigilo, cazar..." : "Buscar disciplina, poder o atributo..."}"
+        value="${escapeHtml(refState.search)}"
+        style="min-width:250px;flex:1"
+      />
+      ${refState.tab === "actions" ? `
+        <select id="ref-cat">
+          <option value="">Todas las categorías</option>
+          ${ACTION_CATEGORIES.map((c) => `<option value="${c}" ${refState.category === c ? "selected" : ""}>${c}</option>`).join("")}
+        </select>` : `
+        <select id="ref-disc">
+          <option value="">Todas las disciplinas</option>
+          ${discNames.map((n) => `<option value="${escapeHtml(n)}" ${refState.discFilter === n ? "selected" : ""}>${escapeHtml(n)}</option>`).join("")}
+        </select>`}
+      <select id="ref-char" title="Calcula automáticamente la reserva según la hoja del personaje">
+        <option value="">Calcular reserva para…</option>
+        ${chars.map((c) => `<option value="${c.id}" ${String(refState.characterId) === String(c.id) ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}
+      </select>
+      <button class="btn btn-sm btn-ghost" id="ref-clear">Limpiar</button>
+    </div>
+
+    ${contentHtml}
+  `;
+
+  container.querySelectorAll("[data-reftab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      refState.tab = btn.dataset.reftab;
+      renderReferenceView(container, ctx);
+    });
+  });
+
+  container.querySelector("#ref-search").addEventListener("input", (e) => {
+    refState.search = e.target.value;
+    renderReferenceView(container, ctx);
+    const inp = container.querySelector("#ref-search");
+    inp.focus();
+    inp.setSelectionRange(inp.value.length, inp.value.length);
+  });
+
+  container.querySelector("#ref-cat")?.addEventListener("change", (e) => {
+    refState.category = e.target.value;
+    renderReferenceView(container, ctx);
+  });
+
+  container.querySelector("#ref-disc")?.addEventListener("change", (e) => {
+    refState.discFilter = e.target.value;
+    renderReferenceView(container, ctx);
+  });
+
+  container.querySelector("#ref-char").addEventListener("change", (e) => {
+    refState.characterId = e.target.value;
+    renderReferenceView(container, ctx);
+  });
+
+  container.querySelector("#ref-clear").addEventListener("click", () => {
+    refState.search = "";
+    refState.category = "";
+    refState.discFilter = "";
+    renderReferenceView(container, ctx);
+  });
+
+  container.querySelectorAll("[data-ref-roll-title]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const pool = Math.max(1, Number(btn.dataset.refRollPool) || 5);
+      const diff = Number(btn.dataset.refRollDiff) || (edition === "V20" ? 6 : 3);
+      ctx.openDiceDrawer({
+        mode: edition === "V5" ? "v5_pool" : "v20_pool",
+        characterId: selectedChar ? String(selectedChar.id) : "",
+        pool,
+        hunger: selectedChar && edition === "V5" ? (selectedChar.hunger ?? 0) : 0,
+        difficulty: diff,
+        label: btn.dataset.refRollTitle,
+      });
+    });
+  });
+}

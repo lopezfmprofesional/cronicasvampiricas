@@ -1,0 +1,342 @@
+"""Pruebas unitarias e integración HTTP para el backend del Seguidor VtM."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from backend import db, dice
+from backend.server import create_server
+
+
+class FakeRNG:
+    """Generador determinista para probar tiradas de dados con exactitud."""
+
+    def __init__(self, values: list[int]):
+        self._values = list(values)
+        self._idx = 0
+
+    def randint(self, a: int, b: int) -> int:
+        if self._idx >= len(self._values):
+            raise AssertionError("FakeRNG se quedó sin valores.")
+        val = self._values[self._idx]
+        self._idx += 1
+        assert a <= val <= b, f"Valor {val} fuera de rango [{a}, {b}]"
+        return val
+
+
+class TestDiceV5(unittest.TestCase):
+    def test_v5_basic_success_and_failure(self):
+        rng = FakeRNG([6, 8, 3, 2, 5])  # 3 normales, 2 ansia
+        res = dice.roll_v5_pool(pool=5, hunger=2, difficulty=2, rng=rng)
+        self.assertEqual(res["normal_dice"], [6, 8, 3])
+        self.assertEqual(res["hunger_dice"], [2, 5])
+        self.assertEqual(res["successes"], 2)
+        self.assertTrue(res["is_success"])
+        self.assertEqual(res["outcome"], "success")
+        self.assertEqual(res["margin"], 0)
+
+        rng_fail = FakeRNG([5, 4, 2, 3])
+        fail = dice.roll_v5_pool(pool=4, hunger=1, difficulty=2, rng=rng_fail)
+        self.assertFalse(fail["is_success"])
+        self.assertEqual(fail["outcome"], "failure")
+
+    def test_v5_critical_and_messy_critical(self):
+        # 2 dieces en normales, ninguno en ansia -> Crítico normal (+2 bonus => 4 éxitos)
+        res_crit = dice.roll_v5_pool(pool=4, hunger=1, difficulty=2, rng=FakeRNG([10, 10, 3, 4]))
+        self.assertEqual(res_crit["successes"], 4)
+        self.assertEqual(res_crit["bonus_successes"], 2)
+        self.assertEqual(res_crit["outcome"], "critical")
+
+        # 1 diez en normal + 1 diez en ansia -> Crítico Sangriento
+        res_messy = dice.roll_v5_pool(pool=4, hunger=2, difficulty=3, rng=FakeRNG([10, 2, 10, 4]))
+        self.assertEqual(res_messy["successes"], 4)
+        self.assertEqual(res_messy["outcome"], "messy_critical")
+
+    def test_v5_bestial_failure_and_pool_lt_hunger(self):
+        # pool=2, hunger=5 -> 0 normales, 2 ansia
+        res = dice.roll_v5_pool(pool=2, hunger=5, difficulty=2, rng=FakeRNG([1, 7]))
+        self.assertEqual(res["normal_dice"], [])
+        self.assertEqual(res["hunger_dice"], [1, 7])
+        self.assertEqual(res["successes"], 1)
+        self.assertEqual(res["outcome"], "bestial_failure")
+
+    def test_v5_willpower_reroll_rules(self):
+        orig = dice.roll_v5_pool(pool=5, hunger=2, difficulty=3, rng=FakeRNG([2, 3, 4, 7, 1]))
+        self.assertEqual(orig["outcome"], "bestial_failure")
+
+        # Repetir 2 dados normales a éxitos
+        rerolled = dice.reroll_v5_willpower(orig, [0, 1], rng=FakeRNG([8, 9]))
+        self.assertTrue(rerolled["willpower_rerolled"])
+        self.assertEqual(rerolled["normal_dice"], [8, 9, 4])
+        self.assertEqual(rerolled["hunger_dice"], [7, 1])
+        self.assertEqual(rerolled["successes"], 3)
+        self.assertEqual(rerolled["outcome"], "success")
+
+        # Rechaza repetir dados de Ansia
+        with self.assertRaises(ValueError):
+            dice.reroll_v5_willpower(orig, [0], hunger_indices=[0], rng=FakeRNG([9]))
+
+        # Rechaza más de 3 dados
+        orig_big = dice.roll_v5_pool(pool=6, hunger=0, difficulty=3, rng=FakeRNG([1, 2, 3, 4, 5, 6]))
+        with self.assertRaises(ValueError):
+            dice.reroll_v5_willpower(orig_big, [0, 1, 2, 3], rng=FakeRNG([9, 9, 9, 9]))
+
+        # Rechaza doble repetición con Voluntad
+        with self.assertRaises(ValueError):
+            dice.reroll_v5_willpower(rerolled, [0], rng=FakeRNG([9]))
+
+    def test_v5_rouse_remorse_frenzy(self):
+        rouse_fail = dice.roll_v5_rouse(reroll=False, rng=FakeRNG([5]))
+        self.assertFalse(rouse_fail["is_success"])
+        self.assertEqual(rouse_fail["hunger_delta"], 1)
+
+        rouse_ok = dice.roll_v5_rouse(reroll=True, rng=FakeRNG([2, 7]))
+        self.assertTrue(rouse_ok["is_success"])
+        self.assertEqual(rouse_ok["hunger_delta"], 0)
+        self.assertEqual(rouse_ok["best_die"], 7)
+
+        remorse_min = dice.roll_v5_remorse(dice_count=0, rng=FakeRNG([6]))
+        self.assertEqual(remorse_min["pool"], 1)
+        self.assertTrue(remorse_min["is_success"])
+
+        remorse_fail = dice.roll_v5_remorse(dice_count=3, rng=FakeRNG([1, 4, 5]))
+        self.assertFalse(remorse_fail["is_success"])
+
+        frenzy = dice.roll_v5_frenzy(pool=4, difficulty=2, rng=FakeRNG([10, 10, 2, 3]))
+        # En Frenesí no hay bono de crítico extra, solo 2 éxitos
+        self.assertEqual(frenzy["successes"], 2)
+        self.assertTrue(frenzy["is_success"])
+
+
+class TestDiceV20(unittest.TestCase):
+    def test_v20_cancel_and_botch(self):
+        # 2 éxitos (>=6) y 1 uno -> 1 éxito neto (Marginal)
+        res = dice.roll_v20_pool(pool=4, difficulty=6, rng=FakeRNG([6, 8, 1, 3]))
+        self.assertEqual(res["raw_successes"], 2)
+        self.assertEqual(res["ones"], 1)
+        self.assertEqual(res["successes"], 1)
+        self.assertEqual(res["degree"], "Marginal")
+
+        # 0 éxitos brutos y dos 1s -> Fracaso x2
+        botch = dice.roll_v20_pool(pool=4, difficulty=7, rng=FakeRNG([1, 1, 4, 5]))
+        self.assertEqual(botch["outcome"], "botch")
+        self.assertEqual(botch["botch_severity"], 2)
+        self.assertFalse(botch["is_success"])
+
+        # 1 éxito bruto cancelado por 1 -> Fallo (NO botch)
+        fail = dice.roll_v20_pool(pool=2, difficulty=6, rng=FakeRNG([7, 1]))
+        self.assertEqual(fail["outcome"], "failure")
+        self.assertEqual(fail["botch_severity"], 0)
+
+    def test_v20_specialty_auto_and_explode(self):
+        # Especialidad: cada 10 suma 2 éxitos -> 10 + 10 = 4 (Excepcional)
+        spec = dice.roll_v20_pool(pool=3, difficulty=6, specialty=True, rng=FakeRNG([10, 10, 2]))
+        self.assertEqual(spec["successes"], 4)
+        self.assertEqual(spec["degree"], "Excepcional")
+
+        # Éxitos automáticos impiden botch
+        auto = dice.roll_v20_pool(pool=2, difficulty=8, auto_successes=1, rng=FakeRNG([1, 3]))
+        self.assertEqual(auto["outcome"], "failure")
+        self.assertEqual(auto["net_successes"], 0)
+
+        # Explosión de 10s
+        exp = dice.roll_v20_pool(pool=2, difficulty=6, explode_tens=True, rng=FakeRNG([10, 4, 7]))
+        self.assertEqual(exp["exploded_dice"], [7])
+        self.assertEqual(exp["successes"], 2)
+
+
+class TestDatabaseAndAPI(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.tmp.name) / "test_vtm.db"
+        self.server = create_server(host="127.0.0.1", port=0, db_path=self.db_path, seed_demo=True)
+        self.port = self.server.server_address[1]
+        self.base_url = f"http://127.0.0.1:{self.port}"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2.0)
+        self.tmp.cleanup()
+
+    def _req(self, method: str, path: str, body: dict | None = None):
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
+        req = urllib.request.Request(
+            f"{self.base_url}{path}",
+            data=data,
+            method=method,
+            headers={"Content-Type": "application/json"} if body is not None else {},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                raw = resp.read().decode("utf-8")
+                return resp.status, dict(resp.headers), json.loads(raw) if "application/json" in resp.headers.get("Content-Type", "") else raw
+        except urllib.error.HTTPError as err:
+            with err:
+                raw = err.read().decode("utf-8")
+                return err.code, dict(err.headers), json.loads(raw) if raw.startswith("{") else raw
+
+    def test_static_files_and_utf8(self):
+        status, headers, html = self._req("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertIn("charset=utf-8", headers.get("Content-Type", "").lower())
+        self.assertIn("Noctis Codex", html)
+
+        for asset in [
+            "/css/styles.css",
+            "/js/api.js",
+            "/js/state.js",
+            "/js/utils.js",
+            "/js/app.js",
+            "/js/views/dashboard.js",
+            "/js/views/characters.js",
+            "/js/views/scenes.js",
+            "/js/views/keypoints.js",
+            "/js/views/relations.js",
+            "/js/views/dice.js",
+            "/js/reference_data.js",
+            "/js/views/sheet.js",
+            "/js/views/reference.js",
+        ]:
+            st, h, content = self._req("GET", asset)
+            self.assertEqual(st, 200, f"Fallo cargando {asset}")
+            self.assertTrue(len(content) > 50, f"{asset} vacío")
+            if asset.endswith(".js"):
+                self.assertIn("javascript", h.get("Content-Type", "").lower())
+            elif asset.endswith(".css"):
+                self.assertIn("text/css", h.get("Content-Type", "").lower())
+
+    def test_crud_trackers_export_import_and_rolls(self):
+        # Crónica semilla existe
+        st, _, data = self._req("GET", "/api/chronicles")
+        self.assertEqual(st, 200)
+        self.assertGreaterEqual(len(data["chronicles"]), 1)
+        cid = data["chronicles"][0]["id"]
+
+        # Overview completo
+        st, _, ov = self._req("GET", f"/api/chronicles/{cid}/overview")
+        self.assertEqual(st, 200)
+        self.assertEqual(len(ov["characters"]), 7)
+        self.assertEqual(len(ov["scenes"]), 3)
+        self.assertEqual(len(ov["clocks"]), 2)
+
+        # Crear crónica V20
+        st, _, v20 = self._req("POST", "/api/chronicles", {
+            "title": "Sevilla 1999",
+            "edition": "V20",
+            "setting": "Sevilla clásica",
+        })
+        self.assertEqual(st, 201)
+        v20_id = v20["id"]
+
+        # Crear dos personajes y relación
+        st, _, c1 = self._req("POST", f"/api/chronicles/{v20_id}/characters", {
+            "role": "pc", "name": "Lucía de Triana", "clan": "Toreador", "blood_pool": 11, "blood_pool_max": 12,
+        })
+        self.assertEqual(st, 201)
+        st, _, c2 = self._req("POST", f"/api/chronicles/{v20_id}/characters", {
+            "role": "antagonist", "name": "Inquisidor Rojas", "sect": "Sabbat", "threat_level": "Extrema",
+        })
+        self.assertEqual(st, 201)
+
+        # Actualizar tracker y posición
+        st, _, c1_up = self._req("PATCH", f"/api/characters/{c1['id']}/trackers", {"blood_pool": 7, "health_bashing": 2})
+        self.assertEqual(st, 200)
+        self.assertEqual(c1_up["blood_pool"], 7)
+        self.assertEqual(c1_up["health_bashing"], 2)
+
+        st, _, c1_pos = self._req("PATCH", f"/api/characters/{c1['id']}/position", {"graph_x": 123.5, "graph_y": -45.0})
+        self.assertEqual(st, 200)
+        self.assertEqual(c1_pos["graph_x"], 123.5)
+
+        # Relación
+        st, _, rel = self._req("POST", f"/api/chronicles/{v20_id}/relationships", {
+            "source_id": c1["id"], "target_id": c2["id"], "rel_type": "Enemigo", "label": "Venganza", "is_secret": True,
+        })
+        self.assertEqual(st, 201)
+
+        # Tirada V20
+        st, _, roll = self._req("POST", f"/api/chronicles/{v20_id}/rolls", {
+            "mode": "v20_pool", "character_id": c1["id"], "pool": 6, "difficulty": 7, "specialty": True, "label": "Esquivar",
+        })
+        self.assertEqual(st, 201)
+        self.assertEqual(roll["edition"], "V20")
+        self.assertEqual(len(roll["result"]["dice"]), 6)
+
+        # Exportar e importar
+        st, _, bundle = self._req("GET", f"/api/chronicles/{v20_id}/export")
+        self.assertEqual(st, 200)
+        self.assertEqual(bundle["format"], "vtm-campaign-tracker")
+
+        st, _, imported = self._req("POST", "/api/chronicles/import", bundle)
+        self.assertEqual(st, 201)
+        imp_id = imported["id"]
+        st, _, imp_ov = self._req("GET", f"/api/chronicles/{imp_id}/overview")
+        self.assertEqual(st, 200)
+        self.assertEqual(len(imp_ov["characters"]), 2)
+        self.assertEqual(len(imp_ov["relationships"]), 1)
+        self.assertEqual(len(imp_ov["rolls"]), 1)
+
+        # Error 404 en crónica inexistente
+        st, _, err = self._req("GET", "/api/chronicles/99999/overview")
+        self.assertEqual(st, 404)
+        self.assertIn("error", err)
+
+        # Error 400 en relación con el mismo personaje
+        st, _, err = self._req("POST", f"/api/chronicles/{v20_id}/relationships", {
+            "source_id": c1["id"], "target_id": c1["id"],
+        })
+        self.assertEqual(st, 400)
+
+    def test_character_traits_patch_and_linux_compat(self):
+        from backend.server import ReusableThreadingHTTPServer
+
+        self.assertTrue(ReusableThreadingHTTPServer.allow_reuse_address)
+
+        sh_path = Path(__file__).resolve().parent.parent / "iniciar.sh"
+        self.assertTrue(sh_path.exists())
+        raw_sh = sh_path.read_bytes()
+        self.assertTrue(raw_sh.startswith(b"#!/usr/bin/env bash\n"))
+        self.assertNotIn(b"\r\n", raw_sh, "iniciar.sh debe usar solo saltos de línea LF para Linux")
+
+        # Crear crónica V5 y personaje para probar PATCH /traits
+        st, _, ch_row = self._req("POST", "/api/chronicles", {"title": "Test Traits", "edition": "V5"})
+        self.assertEqual(st, 201)
+        st, _, pc = self._req("POST", f"/api/chronicles/{ch_row['id']}/characters", {
+            "role": "pc", "name": "Elena Prueba", "traits": {"Fuerza": 3},
+        })
+        self.assertEqual(st, 201)
+
+        # Fusión de atributos (migrando formato plano), habilidades, especialidades y ventajas
+        st, _, up = self._req("PATCH", f"/api/characters/{pc['id']}/traits", {
+            "attributes": {"Destreza": 4},
+            "skills": {"Atletismo": 3, "Pelea": 2},
+            "specialties": [{"skill": "Pelea", "name": "Boxeo"}],
+            "merits_flaws": "Recursos (2)",
+        })
+        self.assertEqual(st, 200)
+        self.assertEqual(up["traits"]["attributes"]["Fuerza"], 3)
+        self.assertEqual(up["traits"]["attributes"]["Destreza"], 4)
+        self.assertEqual(up["traits"]["skills"]["Atletismo"], 3)
+        self.assertEqual(up["traits"]["specialties"], [{"skill": "Pelea", "name": "Boxeo"}])
+        self.assertEqual(up["traits"]["merits_flaws"], "Recursos (2)")
+
+        # Segunda actualización parcial conserva lo anterior
+        st, _, up2 = self._req("PATCH", f"/api/characters/{pc['id']}/traits", {
+            "virtues": {"Coraje": 4},
+        })
+        self.assertEqual(st, 200)
+        self.assertEqual(up2["traits"]["skills"]["Atletismo"], 3)
+        self.assertEqual(up2["traits"]["virtues"]["Coraje"], 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

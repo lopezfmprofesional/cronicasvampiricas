@@ -1,0 +1,73 @@
+# Noctis Codex — Seguidor de Campaña para Vampiro: la Mascarada (V5 / V20)
+
+Aplicación web local pensada para **Narradores (Storytellers)** de *Vampiro: la Mascarada*, compatible con **5.ª Edición (V5)** y **20.º Aniversario (V20)** seleccionable por crónica.
+
+Funciona completamente en local con **Python 3 (solo librería estándar)** y almacenamiento automático en **SQLite**, sin instalaciones adicionales ni conexión a internet.
+
+## Cómo iniciar la aplicación
+
+1. **En Linux (terminal):**
+   ```bash
+   chmod +x iniciar.sh
+   ./iniciar.sh
+   ```
+   O directamente:
+   ```bash
+   python3 app.py
+   ```
+   *(En servidores sin entorno gráfico o sesiones SSH, la app omite automáticamente la apertura del navegador; también puedes pasar `--no-browser` o `--host 0.0.0.0` si deseas acceder en red local.)*
+2. **En Windows (doble clic):** ejecuta `iniciar.bat`.
+3. **Por terminal en Windows:**
+   ```powershell
+   py app.py
+   ```
+   Opciones útiles:
+   - `--port 8765` (cambia el puerto)
+   - `--host 127.0.0.1` (cambia la dirección de escucha)
+   - `--no-browser` (no abre el navegador automáticamente)
+   - `--db ruta/a/tu_base.db` (usa un archivo SQLite concreto)
+
+## Control de versiones con Git
+
+El proyecto incluye `.gitignore` y `.gitattributes` (con saltos `LF` para Linux/macOS y `CRLF` para `iniciar.bat`). Tus archivos de campaña locales en `data/*.db` están ignorados por Git para que puedas hacer `git pull`/`push` sin sobrescribir tus partidas. Para respaldar una crónica usa el botón **Exportar** en la barra superior.
+
+Al arrancar por primera vez se crea una crónica de ejemplo en español (*«Madrid Nocturno: Sangre en el Retiro»*, V5) para explorar todas las secciones. Puedes editarla, crear nuevas crónicas en **V5** o **V20**, o borrarla cuando quieras.
+
+## Funciones principales
+
+- **Panel de Crónica:** sinopsis, principios/leyes de la ciudad, estado rápido de la coterie (PJs), escena en foco, relojes de amenaza e intriga, últimos puntos clave y últimas tiradas.
+- **Personajes (PJs):** fichas con Salud, Voluntad, **Ansia** (V5) o **Reserva de Sangre** (V20), Humanidad/Manchas, disciplinas, Piedras de Toque y notas secretas del Narrador. Todos los marcadores se actualizan con un clic y se guardan al instante.
+- **Hojas de atributos y habilidades completas (V5 / V20):** pulsa **📋 Hoja** en cualquier personaje para editar en 3 columnas sus 9 Atributos, Habilidades completas (27 en V5 / 30 en V20), Virtudes (V20), Especialidades y Ventajas/Defectos. Además incluye un **Combinador de Tirada** que suma dos rasgos (ej. *Destreza + Pelea* o *Carisma + Dominación*) y lanza directamente los dados.
+- **Referencia de Tiradas y Disciplinas:** pestaña **📖 Referencia y Disciplinas** (accesible también desde el botón **Reglas** arriba y desde el cajón de dados) para consultar al instante qué se tira al pelear, perseguir, mentir, cazar, etc., y un resumen breve de cada Disciplina con qué se tira en cada poder. Si eliges un personaje, calcula su reserva automáticamente y permite tirar en un clic.
+- **Antagonistas y PNJs:** filtros por rol, secta, nivel de amenaza y estado; reserva rápida de dados, dificultad general (V5), motivaciones y secretos.
+- **Escenas y Sesiones:** organizadas por sesión, con ambiente sensorial, objetivos, complicaciones, resumen, resolución y etiquetas de personajes implicados.
+- **Puntos Clave, Pistas y Relojes:** categorización (Pista, Secreto, Ruptura de Mascarada, Prestación, Profecía, Objeto), control de visibilidad (`Oculto`, `Sospechado`, `Revelado`) y **relojes circulares clicables**.
+- **Mapa de Relaciones interactivo (SVG):** arrastra nodos libremente (su posición se guarda en la base de datos), crea o edita vínculos (Sire/Chiquillo, Vínculo de Sangre, Prestación, Aliado, Rival, Enemigo, etc.) y distribúyelos en círculo automáticamente.
+- **Modo Pantalla (Ocultar Secretos):** botón en la barra superior que oculta notas secretas del Narrador, escenas/nodos/vínculos marcados como ocultos y pistas aún no descubiertas.
+- **Exportar / Importar JSON:** haz copias de seguridad íntegras de cualquier crónica y restáuralas o compártelas en otro equipo.
+- **Buscador global:** encuentra al instante PJs, PNJs, antagonistas, escenas y puntos clave.
+
+## Reglas de Dados implementadas
+
+### V5 (5.ª Edición)
+- **Reserva + Ansia:** sustituye `min(reserva, ansia)` dados normales por dados de Ansia. Cada `6–9` = 1 éxito; cada pareja de `10s` = +2 éxitos extra (4 por pareja).
+  - **Crítico Sangriento:** pareja de `10s` donde al menos uno es dado de Ansia.
+  - **Fallo Bestial:** tirada fallida con al menos un `1` en dado de Ansia.
+- **Repetición con Voluntad:** selecciona hasta **3 dados normales** (nunca de Ansia) y relánzalos recalculando el resultado.
+- **Enardecimiento (Rouse Check):** `1d10` (o `2d10` tomando el mayor si repites). Con `≥6` el Ansia se mantiene; con `≤5` ofrece un botón directo para sumar `+1 Ansia` al personaje.
+- **Remordimiento:** mínimo `1d10`; con al menos un `6+` se limpian las Manchas.
+- **Frenesí:** tirada sin dados de Ansia.
+
+### V20 (Clásica / 20.º Aniversario)
+- **Tirada clásica:** dificultad variable (`2–10`). Cada `1` resta 1 éxito.
+  - **Fracaso (Botch):** sin éxitos brutos ni éxitos automáticos y al menos un `1` (muestra severidad `×N`).
+  - **Especialidad:** cada `10` vale 2 éxitos (o activa la regla opcional de **10s explosivos**).
+  - **Éxitos automáticos:** útil al gastar Fuerza de Voluntad.
+  - Clasificación clásica de éxito: *Marginal, Moderado, Completo, Excepcional, Fenomenal*.
+- **Tirada de Virtud / Frenesí / Rötschreck.**
+
+## Ejecutar las pruebas automatizadas
+
+```powershell
+py -m unittest discover -s tests -v
+```

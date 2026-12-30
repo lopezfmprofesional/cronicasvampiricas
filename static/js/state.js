@@ -1,0 +1,69 @@
+// Estado global ligero de la aplicación
+
+export const state = {
+  chronicles: [],
+  activeChronicleId: null,
+  overview: null, // { chronicle, characters, scenes, key_points, clocks, relationships, rolls }
+  activeView: "dashboard",
+  hideSecrets: false,
+  diceDrawerOpen: false,
+  diceDraft: {
+    mode: "",
+    characterId: "",
+    sceneId: "",
+    label: "",
+    pool: 5,
+    hunger: 1,
+    difficulty: 3,
+    specialty: false,
+    autoSuccesses: 0,
+    explodeTens: false,
+    rerollRouse: false,
+    isSecret: false,
+  },
+  selectedRollId: null,
+  selectedNormalIndices: [],
+};
+
+export function getEdition() {
+  return state.overview?.chronicle?.edition || "V5";
+}
+
+export function getCharacters({ includeHidden = false } = {}) {
+  const list = state.overview?.characters || [];
+  if (includeHidden || !state.hideSecrets) return list;
+  return list.filter((c) => !c.is_secret);
+}
+
+export function getScenes({ includeHidden = false } = {}) {
+  const list = state.overview?.scenes || [];
+  if (includeHidden || !state.hideSecrets) return list;
+  return list.filter((s) => !s.is_secret);
+}
+
+export function getKeyPoints({ includeHidden = false } = {}) {
+  const list = state.overview?.key_points || [];
+  if (includeHidden || !state.hideSecrets) return list;
+  return list.filter((k) => !k.is_secret && k.visibility !== "Oculto");
+}
+
+export function getClocks({ includeHidden = false } = {}) {
+  const list = state.overview?.clocks || [];
+  if (includeHidden || !state.hideSecrets) return list;
+  return list.filter((c) => !c.is_secret);
+}
+
+export function getRelationships({ includeHidden = false } = {}) {
+  const list = state.overview?.relationships || [];
+  if (includeHidden || !state.hideSecrets) return list;
+  const visibleCharIds = new Set(getCharacters().map((c) => c.id));
+  return list.filter(
+    (r) => !r.is_secret && visibleCharIds.has(r.source_id) && visibleCharIds.has(r.target_id),
+  );
+}
+
+export function getRolls({ includeHidden = false } = {}) {
+  const list = state.overview?.rolls || [];
+  if (includeHidden || !state.hideSecrets) return list;
+  return list.filter((r) => !r.is_secret);
+}

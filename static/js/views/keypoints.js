@@ -1,0 +1,447 @@
+// Vista: Puntos Clave, Pistas, Prestaciones y Relojes de Amenaza
+
+import { getKeyPoints, getClocks, getCharacters, getScenes } from "../state.js";
+import {
+  KP_CATEGORIES,
+  KP_VISIBILITY,
+  KP_IMPORTANCE,
+  BOON_TYPES,
+  CLOCK_TYPES,
+  escapeHtml,
+  statusBadgeClass,
+  renderClockSvg,
+} from "../utils.js";
+
+const kpFilter = { category: "", visibility: "" };
+
+export function renderKeyPointsView(container, ctx) {
+  const allKps = getKeyPoints();
+  const clocks = getClocks();
+  const sceneMap = new Map(ctx.state.overview.scenes.map((s) => [s.id, s]));
+  const charMap = new Map(ctx.state.overview.characters.map((c) => [c.id, c]));
+
+  const filtered = allKps.filter((kp) => {
+    if (kpFilter.category && kp.category !== kpFilter.category) return false;
+    if (kpFilter.visibility && kp.visibility !== kpFilter.visibility) return false;
+    return true;
+  });
+
+  const clocksHtml = clocks.length
+    ? clocks.map((clk) => `
+      <div class="clock-card">
+        ${renderClockSvg(clk, 74)}
+        <div style="min-width:0;flex:1">
+          <div class="badges" style="margin-bottom:3px">
+            <span class="badge ${clk.status === "Completado" ? "badge-crimson" : "badge-gold"}">${escapeHtml(clk.clock_type)}</span>
+            <span class="badge ${statusBadgeClass(clk.status)}">${escapeHtml(clk.status)}</span>
+            ${clk.is_secret ? `<span class="badge badge-secret">Secreto</span>` : ""}
+          </div>
+          <h3 style="font-size:0.98rem">${escapeHtml(clk.title)}</h3>
+          <p class="muted" style="font-size:0.8rem;margin:2px 0 6px">${escapeHtml(clk.description || "")}</p>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <span class="mono text-gold" style="font-size:0.8rem">${clk.segments_filled} / ${clk.segments_total}</span>
+            <button class="btn btn-xs" data-clock-step="${clk.id}" data-step="-1">−1</button>
+            <button class="btn btn-xs btn-crimson" data-clock-step="${clk.id}" data-step="1">+1</button>
+            <button class="icon-btn" data-edit-clock="${clk.id}" title="Editar reloj">✎</button>
+            <button class="icon-btn" data-del-clock="${clk.id}" title="Eliminar reloj">🗑</button>
+          </div>
+        </div>
+      </div>`).join("")
+    : `<div class="muted">Aún no hay relojes. Añade un reloj de amenaza, intriga o proyecto.</div>`;
+
+  const kpCardsHtml = filtered.length
+    ? filtered.map((kp) => {
+        const sc = kp.scene_id ? sceneMap.get(kp.scene_id) : null;
+        const ctags = (kp.character_ids || [])
+          .map((id) => charMap.get(id))
+          .filter((c) => c && (!ctx.state.hideSecrets || !c.is_secret))
+          .map((c) => `<span class="badge">${escapeHtml(c.name)}</span>`).join("");
+
+        return `
+          <article class="card ${kp.category === "Ruptura de Mascarada" ? "card-crimson" : ""}">
+            <div class="card-header">
+              <div>
+                <div class="badges" style="margin-bottom:5px">
+                  <span class="badge badge-gold">${escapeHtml(kp.category)}</span>
+                  <span class="badge ${statusBadgeClass(kp.visibility)}">${escapeHtml(kp.visibility)}</span>
+                  <span class="badge">${escapeHtml(kp.importance)}</span>
+                  ${kp.is_secret ? `<span class="badge badge-secret">Secreto</span>` : ""}
+                </div>
+                <h3>${escapeHtml(kp.title)}</h3>
+                ${sc ? `<div class="muted" style="font-size:0.78rem">Escena: Sesión ${sc.session_number} — ${escapeHtml(sc.title)}</div>` : ""}
+              </div>
+              <div class="card-actions">
+                <select data-kp-vis="${kp.id}" style="background:var(--bg-input);border:1px solid var(--border-strong);color:var(--text);border-radius:6px;padding:3px 6px;font-size:0.76rem">
+                  ${KP_VISIBILITY.map((v) => `<option value="${v}" ${kp.visibility === v ? "selected" : ""}>${v}</option>`).join("")}
+                </select>
+                <button class="icon-btn" data-edit-kp="${kp.id}" title="Editar">✎</button>
+                <button class="icon-btn" data-del-kp="${kp.id}" title="Eliminar">🗑</button>
+              </div>
+            </div>
+
+            ${kp.category === "Prestación" && (kp.boon_debtor || kp.boon_creditor) ? `
+              <div class="badges" style="margin-bottom:8px">
+                <span class="badge badge-amber">Prestación ${escapeHtml(kp.boon_type || "")}</span>
+                <span class="badge">${escapeHtml(kp.boon_debtor || "?")} → debe a → ${escapeHtml(kp.boon_creditor || "?")}</span>
+              </div>` : ""}
+
+            ${kp.description ? `<p class="soft" style="font-size:0.86rem;white-space:pre-line">${escapeHtml(kp.description)}</p>` : ""}
+            ${ctags ? `<div class="badges" style="margin-top:8px">${ctags}</div>` : ""}
+
+            ${!ctx.state.hideSecrets && kp.secret_notes ? `
+              <div class="secret-box">
+                <div class="secret-box-title">Nota secreta del Narrador</div>
+                ${escapeHtml(kp.secret_notes)}
+              </div>` : ""}
+          </article>`;
+      }).join("")
+    : `<div class="empty-state" style="grid-column:1/-1"><h3>No hay puntos clave con este filtro</h3><p>Registra pistas, secretos, rupturas de la Mascarada y prestaciones.</p></div>`;
+
+  container.innerHTML = `
+    <div class="view-header">
+      <div>
+        <h1>Puntos Clave, Pistas y Relojes</h1>
+        <div class="view-header-sub">Controla la información que conocen los jugadores, las Prestaciones (Boons) y las cuentas atrás.</div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" id="btn-new-clock">+ Nuevo reloj</button>
+        <button class="btn btn-crimson" id="btn-new-kp">+ Nuevo punto clave</button>
+      </div>
+    </div>
+
+    <section class="card card-gold" style="margin-bottom:20px">
+      <div class="card-header">
+        <h2>Relojes de Amenaza e Intriga</h2>
+        <span class="muted" style="font-size:0.78rem">Haz clic en un reloj para avanzar su cuenta</span>
+      </div>
+      <div class="grid-2">${clocksHtml}</div>
+    </section>
+
+    <div class="toolbar">
+      <select id="kf-cat">
+        <option value="">Todas las categorías</option>
+        ${KP_CATEGORIES.map((c) => `<option value="${c}" ${kpFilter.category === c ? "selected" : ""}>${c}</option>`).join("")}
+      </select>
+      <select id="kf-vis">
+        <option value="">Cualquier visibilidad</option>
+        ${KP_VISIBILITY.map((v) => `<option value="${v}" ${kpFilter.visibility === v ? "selected" : ""}>${v}</option>`).join("")}
+      </select>
+      <button class="btn btn-sm btn-ghost" id="kf-clear">Limpiar</button>
+    </div>
+
+    <div class="grid-cards">${kpCardsHtml}</div>
+  `;
+
+  container.querySelector("#btn-new-clock").addEventListener("click", () => openClockModal(ctx, null));
+  container.querySelector("#btn-new-kp").addEventListener("click", () => openKeyPointModal(ctx, null));
+
+  container.querySelector("#kf-cat").addEventListener("change", (e) => {
+    kpFilter.category = e.target.value;
+    renderKeyPointsView(container, ctx);
+  });
+  container.querySelector("#kf-vis").addEventListener("change", (e) => {
+    kpFilter.visibility = e.target.value;
+    renderKeyPointsView(container, ctx);
+  });
+  container.querySelector("#kf-clear").addEventListener("click", () => {
+    kpFilter.category = "";
+    kpFilter.visibility = "";
+    renderKeyPointsView(container, ctx);
+  });
+
+  // Relojes
+  container.querySelectorAll("[data-clock-step]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = Number(btn.dataset.clockStep);
+      const step = Number(btn.dataset.step);
+      const clk = ctx.state.overview.clocks.find((c) => c.id === id);
+      if (!clk) return;
+      const next = Math.max(0, Math.min(clk.segments_total, clk.segments_filled + step));
+      try {
+        await ctx.api.updateClock(id, { segments_filled: next });
+        await ctx.reloadOverview();
+        ctx.renderActiveView();
+      } catch (err) {
+        ctx.showToast(err.message, "error");
+      }
+    });
+  });
+  container.querySelectorAll("[data-edit-clock]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const clk = ctx.state.overview.clocks.find((c) => c.id === Number(btn.dataset.editClock));
+      if (clk) openClockModal(ctx, clk);
+    });
+  });
+  container.querySelectorAll("[data-del-clock]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const clk = ctx.state.overview.clocks.find((c) => c.id === Number(btn.dataset.delClock));
+      if (!clk || !confirm(`¿Eliminar el reloj “${clk.title}”?`)) return;
+      try {
+        await ctx.api.deleteClock(clk.id);
+        await ctx.reloadOverview();
+        ctx.renderActiveView();
+        ctx.showToast("Reloj eliminado.", "success");
+      } catch (err) {
+        ctx.showToast(err.message, "error");
+      }
+    });
+  });
+
+  // Puntos clave
+  container.querySelectorAll("[data-kp-vis]").forEach((sel) => {
+    sel.addEventListener("change", async () => {
+      try {
+        await ctx.api.updateKeyPoint(Number(sel.dataset.kpVis), { visibility: sel.value });
+        await ctx.reloadOverview();
+        ctx.renderActiveView();
+      } catch (err) {
+        ctx.showToast(err.message, "error");
+      }
+    });
+  });
+  container.querySelectorAll("[data-edit-kp]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const kp = ctx.state.overview.key_points.find((k) => k.id === Number(btn.dataset.editKp));
+      if (kp) openKeyPointModal(ctx, kp);
+    });
+  });
+  container.querySelectorAll("[data-del-kp]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const kp = ctx.state.overview.key_points.find((k) => k.id === Number(btn.dataset.delKp));
+      if (!kp || !confirm(`¿Eliminar “${kp.title}”?`)) return;
+      try {
+        await ctx.api.deleteKeyPoint(kp.id);
+        await ctx.reloadOverview();
+        ctx.renderActiveView();
+        ctx.showToast("Punto clave eliminado.", "success");
+      } catch (err) {
+        ctx.showToast(err.message, "error");
+      }
+    });
+  });
+}
+
+function openKeyPointModal(ctx, existing = null) {
+  const isEdit = Boolean(existing);
+  const kp = existing || {
+    category: "Pista",
+    title: "",
+    description: "",
+    visibility: "Oculto",
+    importance: "Media",
+    scene_id: "",
+    is_secret: false,
+    secret_notes: "",
+    character_ids: [],
+    boon_type: "Menor",
+    boon_debtor: "",
+    boon_creditor: "",
+  };
+  const chars = getCharacters({ includeHidden: true });
+  const scenes = getScenes({ includeHidden: true });
+  const selected = new Set(kp.character_ids || []);
+
+  ctx.openModal(
+    isEdit ? "Editar punto clave" : "Nuevo punto clave",
+    `
+    <form id="kp-form" class="form-grid">
+      <div class="field form-full">
+        <label for="kp-title">Título *</label>
+        <input id="kp-title" required value="${escapeHtml(kp.title)}" />
+      </div>
+      <div class="field">
+        <label for="kp-cat">Categoría</label>
+        <select id="kp-cat">
+          ${KP_CATEGORIES.map((c) => `<option value="${c}" ${kp.category === c ? "selected" : ""}>${c}</option>`).join("")}
+        </select>
+      </div>
+      <div class="field">
+        <label for="kp-vis">Visibilidad para los PJs</label>
+        <select id="kp-vis">
+          ${KP_VISIBILITY.map((v) => `<option value="${v}" ${kp.visibility === v ? "selected" : ""}>${v}</option>`).join("")}
+        </select>
+      </div>
+      <div class="field">
+        <label for="kp-imp">Importancia</label>
+        <select id="kp-imp">
+          ${KP_IMPORTANCE.map((i) => `<option value="${i}" ${kp.importance === i ? "selected" : ""}>${i}</option>`).join("")}
+        </select>
+      </div>
+      <div class="field">
+        <label for="kp-scene">Escena asociada</label>
+        <select id="kp-scene">
+          <option value="">Ninguna</option>
+          ${scenes.map((s) => `<option value="${s.id}" ${Number(kp.scene_id) === s.id ? "selected" : ""}>S${s.session_number}: ${escapeHtml(s.title)}</option>`).join("")}
+        </select>
+      </div>
+
+      <div id="boon-fields" class="form-grid form-full ${kp.category === "Prestación" ? "" : "hidden"}" style="padding:10px;border:1px solid var(--border-gold);border-radius:8px;background:rgba(200,160,85,0.06)">
+        <div class="field">
+          <label for="kp-btype">Tipo de Prestación</label>
+          <select id="kp-btype">
+            ${BOON_TYPES.map((b) => `<option value="${b}" ${kp.boon_type === b ? "selected" : ""}>${b}</option>`).join("")}
+          </select>
+        </div>
+        <div class="field">
+          <label for="kp-debtor">Deudor (quien debe)</label>
+          <input id="kp-debtor" value="${escapeHtml(kp.boon_debtor)}" />
+        </div>
+        <div class="field form-full">
+          <label for="kp-creditor">Acreedor (a quien se le debe)</label>
+          <input id="kp-creditor" value="${escapeHtml(kp.boon_creditor)}" />
+        </div>
+      </div>
+
+      <div class="field form-full">
+        <label for="kp-desc">Descripción</label>
+        <textarea id="kp-desc" rows="3">${escapeHtml(kp.description)}</textarea>
+      </div>
+      <div class="field form-full">
+        <label>Personajes implicados</label>
+        <div class="check-pills">
+          ${chars.map((c) => `
+            <label class="check-pill">
+              <input type="checkbox" name="kp-chars" value="${c.id}" ${selected.has(c.id) ? "checked" : ""} />
+              <span>${escapeHtml(c.name)}</span>
+            </label>`).join("")}
+        </div>
+      </div>
+      <div class="field form-full">
+        <label class="checkbox-row">
+          <input type="checkbox" id="kp-secret" ${kp.is_secret ? "checked" : ""} />
+          <span>Ocultar en Modo Pantalla (secreto del Narrador)</span>
+        </label>
+      </div>
+      <div class="field form-full">
+        <label for="kp-snotes">Notas secretas del Narrador</label>
+        <textarea id="kp-snotes" rows="2">${escapeHtml(kp.secret_notes)}</textarea>
+      </div>
+      <div class="form-footer form-full">
+        <button type="button" class="btn" id="btn-cancel-kp">Cancelar</button>
+        <button type="submit" class="btn btn-crimson">${isEdit ? "Guardar cambios" : "Crear punto clave"}</button>
+      </div>
+    </form>`,
+    {
+      onMount: (root) => {
+        root.querySelector("#kp-cat").addEventListener("change", (e) => {
+          root.querySelector("#boon-fields").classList.toggle("hidden", e.target.value !== "Prestación");
+        });
+        root.querySelector("#btn-cancel-kp").addEventListener("click", ctx.closeModal);
+        root.querySelector("#kp-form").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const payload = {
+            title: root.querySelector("#kp-title").value.trim(),
+            category: root.querySelector("#kp-cat").value,
+            visibility: root.querySelector("#kp-vis").value,
+            importance: root.querySelector("#kp-imp").value,
+            scene_id: root.querySelector("#kp-scene").value || null,
+            description: root.querySelector("#kp-desc").value.trim(),
+            character_ids: [...root.querySelectorAll('input[name="kp-chars"]:checked')].map((el) => Number(el.value)),
+            is_secret: root.querySelector("#kp-secret").checked,
+            secret_notes: root.querySelector("#kp-snotes").value.trim(),
+            boon_type: root.querySelector("#kp-btype").value,
+            boon_debtor: root.querySelector("#kp-debtor").value.trim(),
+            boon_creditor: root.querySelector("#kp-creditor").value.trim(),
+          };
+          try {
+            if (isEdit) {
+              await ctx.api.updateKeyPoint(kp.id, payload);
+              ctx.showToast("Punto clave actualizado.", "success");
+            } else {
+              await ctx.api.createKeyPoint(ctx.state.activeChronicleId, payload);
+              ctx.showToast("Punto clave creado.", "success");
+            }
+            ctx.closeModal();
+            await ctx.reloadOverview();
+            ctx.renderActiveView();
+          } catch (err) {
+            ctx.showToast(err.message, "error");
+          }
+        });
+      },
+    },
+  );
+}
+
+function openClockModal(ctx, existing = null) {
+  const isEdit = Boolean(existing);
+  const clk = existing || {
+    title: "",
+    description: "",
+    clock_type: "Amenaza",
+    segments_total: 6,
+    segments_filled: 0,
+    is_secret: false,
+  };
+
+  ctx.openModal(
+    isEdit ? "Editar reloj" : "Nuevo reloj de trama",
+    `
+    <form id="clock-form" class="form-grid">
+      <div class="field form-full">
+        <label for="clk-title">Título *</label>
+        <input id="clk-title" required value="${escapeHtml(clk.title)}" placeholder="Ej: Investigación de la Segunda Inquisición" />
+      </div>
+      <div class="field">
+        <label for="clk-type">Tipo</label>
+        <select id="clk-type">
+          ${CLOCK_TYPES.map((t) => `<option value="${t}" ${clk.clock_type === t ? "selected" : ""}>${t}</option>`).join("")}
+        </select>
+      </div>
+      <div class="field">
+        <label for="clk-total">Segmentos totales</label>
+        <select id="clk-total">
+          ${[4, 6, 8, 10, 12].map((n) => `<option value="${n}" ${Number(clk.segments_total) === n ? "selected" : ""}>${n} segmentos</option>`).join("")}
+        </select>
+      </div>
+      <div class="field">
+        <label for="clk-filled">Segmentos actuales</label>
+        <input id="clk-filled" type="number" min="0" max="12" value="${clk.segments_filled || 0}" />
+      </div>
+      <div class="field" style="justify-content:flex-end">
+        <label class="checkbox-row" style="margin-top:16px">
+          <input type="checkbox" id="clk-secret" ${clk.is_secret ? "checked" : ""} />
+          <span>Oculto en Modo Pantalla</span>
+        </label>
+      </div>
+      <div class="field form-full">
+        <label for="clk-desc">Qué ocurre al completarse</label>
+        <textarea id="clk-desc" rows="2">${escapeHtml(clk.description)}</textarea>
+      </div>
+      <div class="form-footer form-full">
+        <button type="button" class="btn" id="btn-cancel-clk">Cancelar</button>
+        <button type="submit" class="btn btn-crimson">${isEdit ? "Guardar cambios" : "Crear reloj"}</button>
+      </div>
+    </form>`,
+    {
+      onMount: (root) => {
+        root.querySelector("#btn-cancel-clk").addEventListener("click", ctx.closeModal);
+        root.querySelector("#clock-form").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const payload = {
+            title: root.querySelector("#clk-title").value.trim(),
+            clock_type: root.querySelector("#clk-type").value,
+            segments_total: Number(root.querySelector("#clk-total").value) || 6,
+            segments_filled: Number(root.querySelector("#clk-filled").value) || 0,
+            description: root.querySelector("#clk-desc").value.trim(),
+            is_secret: root.querySelector("#clk-secret").checked,
+          };
+          try {
+            if (isEdit) {
+              await ctx.api.updateClock(clk.id, payload);
+              ctx.showToast("Reloj actualizado.", "success");
+            } else {
+              await ctx.api.createClock(ctx.state.activeChronicleId, payload);
+              ctx.showToast("Reloj creado.", "success");
+            }
+            ctx.closeModal();
+            await ctx.reloadOverview();
+            ctx.renderActiveView();
+          } catch (err) {
+            ctx.showToast(err.message, "error");
+          }
+        });
+      },
+    },
+  );
+}

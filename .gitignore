@@ -1,0 +1,21 @@
+# Base de datos local de campañas
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/*.db-journal
+
+# Cachés de Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Entornos virtuales
+.venv/
+venv/
+env/
+
+# Archivos del sistema / editores
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

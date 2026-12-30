@@ -1,0 +1,2254 @@
+"""Capa de persistencia SQLite para el Seguidor de Campaña VtM."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterator
+
+DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "data" / "vtm_chronicles.db"
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _parse_json(raw: str | None, fallback: Any) -> Any:
+    if not raw:
+        return fallback
+    try:
+        return json.loads(raw)
+    except (TypeError, ValueError):
+        return fallback
+
+
+def _dump_json(value: Any, fallback: Any) -> str:
+    if value is None:
+        return json.dumps(fallback, ensure_ascii=False)
+    if isinstance(value, str):
+        # Si ya viene serializado como JSON válido, lo conservamos normalizado.
+        try:
+            return json.dumps(json.loads(value), ensure_ascii=False)
+        except ValueError:
+            return json.dumps(fallback, ensure_ascii=False)
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _to_bool(value: Any) -> int:
+    if isinstance(value, bool):
+        return 1 if value else 0
+    if isinstance(value, (int, float)):
+        return 1 if value else 0
+    if isinstance(value, str):
+        return 1 if value.strip().lower() in {"1", "true", "yes", "si", "sí", "on"} else 0
+    return 0
+
+
+def _to_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _to_float(value: Any, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+@contextmanager
+def get_connection(db_path: Path | str = DEFAULT_DB_PATH) -> Iterator[sqlite3.Connection]:
+    path = Path(db_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), timeout=15.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("PRAGMA foreign_keys = ON;")
+        conn.execute("PRAGMA journal_mode = WAL;")
+        yield conn
+    finally:
+        conn.close()
+
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS chronicles (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    edition TEXT NOT NULL CHECK (edition IN ('V5', 'V20')),
+    setting TEXT NOT NULL DEFAULT '',
+    synopsis TEXT NOT NULL DEFAULT '',
+    tenets TEXT NOT NULL DEFAULT '',
+    current_session INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS characters (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chronicle_id INTEGER NOT NULL,
+    role TEXT NOT NULL DEFAULT 'npc' CHECK (role IN ('pc', 'npc', 'antagonist')),
+    name TEXT NOT NULL,
+    alias TEXT NOT NULL DEFAULT '',
+    player_name TEXT NOT NULL DEFAULT '',
+    clan TEXT NOT NULL DEFAULT '',
+    sect TEXT NOT NULL DEFAULT '',
+    generation TEXT NOT NULL DEFAULT '',
+    predator_type TEXT NOT NULL DEFAULT '',
+    concept TEXT NOT NULL DEFAULT '',
+    sire TEXT NOT NULL DEFAULT '',
+    nature_demeanor TEXT NOT NULL DEFAULT '',
+    threat_level TEXT NOT NULL DEFAULT 'Media',
+    status TEXT NOT NULL DEFAULT 'Activo',
+    is_secret INTEGER NOT NULL DEFAULT 0,
+    health_max INTEGER NOT NULL DEFAULT 7,
+    health_superficial INTEGER NOT NULL DEFAULT 0,
+    health_aggravated INTEGER NOT NULL DEFAULT 0,
+    health_bashing INTEGER NOT NULL DEFAULT 0,
+    willpower_max INTEGER NOT NULL DEFAULT 6,
+    willpower_superficial INTEGER NOT NULL DEFAULT 0,
+    willpower_aggravated INTEGER NOT NULL DEFAULT 0,
+    hunger INTEGER NOT NULL DEFAULT 1,
+    blood_potency INTEGER NOT NULL DEFAULT 1,
+    blood_pool INTEGER NOT NULL DEFAULT 10,
+    blood_pool_max INTEGER NOT NULL DEFAULT 10,
+    humanity INTEGER NOT NULL DEFAULT 7,
+    stains INTEGER NOT NULL DEFAULT 0,
+    disciplines_json TEXT NOT NULL DEFAULT '[]',
+    traits_json TEXT NOT NULL DEFAULT '{}',
+    ambition_desire TEXT NOT NULL DEFAULT '',
+    touchstones TEXT NOT NULL DEFAULT '',
+    quick_pool INTEGER NOT NULL DEFAULT 5,
+    general_difficulty INTEGER NOT NULL DEFAULT 3,
+    motivations TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    secret_notes TEXT NOT NULL DEFAULT '',
+    graph_x REAL NOT NULL DEFAULT 0,
+    graph_y REAL NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS scenes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chronicle_id INTEGER NOT NULL,
+    session_number INTEGER NOT NULL DEFAULT 1,
+    scene_order INTEGER NOT NULL DEFAULT 1,
+    title TEXT NOT NULL,
+    location TEXT NOT NULL DEFAULT '',
+    scene_type TEXT NOT NULL DEFAULT 'Investigación',
+    status TEXT NOT NULL DEFAULT 'Planeada',
+    mood_sensory TEXT NOT NULL DEFAULT '',
+    objectives TEXT NOT NULL DEFAULT '',
+    complications TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
+    resolution TEXT NOT NULL DEFAULT '',
+    is_secret INTEGER NOT NULL DEFAULT 0,
+    secret_notes TEXT NOT NULL DEFAULT '',
+    character_ids_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS key_points (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chronicle_id INTEGER NOT NULL,
+    scene_id INTEGER,
+    category TEXT NOT NULL DEFAULT 'Pista',
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    visibility TEXT NOT NULL DEFAULT 'Oculto',
+    importance TEXT NOT NULL DEFAULT 'Media',
+    is_secret INTEGER NOT NULL DEFAULT 0,
+    secret_notes TEXT NOT NULL DEFAULT '',
+    character_ids_json TEXT NOT NULL DEFAULT '[]',
+    boon_type TEXT NOT NULL DEFAULT '',
+    boon_debtor TEXT NOT NULL DEFAULT '',
+    boon_creditor TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE,
+    FOREIGN KEY (scene_id) REFERENCES scenes(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS clocks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chronicle_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    clock_type TEXT NOT NULL DEFAULT 'Amenaza',
+    segments_total INTEGER NOT NULL DEFAULT 6,
+    segments_filled INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'Activo',
+    is_secret INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS relationships (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chronicle_id INTEGER NOT NULL,
+    source_id INTEGER NOT NULL,
+    target_id INTEGER NOT NULL,
+    rel_type TEXT NOT NULL DEFAULT 'Aliado',
+    label TEXT NOT NULL DEFAULT '',
+    strength INTEGER NOT NULL DEFAULT 2,
+    bidirectional INTEGER NOT NULL DEFAULT 1,
+    is_secret INTEGER NOT NULL DEFAULT 0,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE,
+    FOREIGN KEY (source_id) REFERENCES characters(id) ON DELETE CASCADE,
+    FOREIGN KEY (target_id) REFERENCES characters(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS dice_rolls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chronicle_id INTEGER NOT NULL,
+    character_id INTEGER,
+    character_name TEXT NOT NULL DEFAULT '',
+    scene_id INTEGER,
+    mode TEXT NOT NULL,
+    edition TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    pool INTEGER NOT NULL DEFAULT 1,
+    hunger INTEGER NOT NULL DEFAULT 0,
+    difficulty INTEGER NOT NULL DEFAULT 1,
+    result_json TEXT NOT NULL,
+    is_secret INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE,
+    FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE SET NULL,
+    FOREIGN KEY (scene_id) REFERENCES scenes(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_characters_chronicle ON characters(chronicle_id);
+CREATE INDEX IF NOT EXISTS idx_scenes_chronicle ON scenes(chronicle_id);
+CREATE INDEX IF NOT EXISTS idx_keypoints_chronicle ON key_points(chronicle_id);
+CREATE INDEX IF NOT EXISTS idx_clocks_chronicle ON clocks(chronicle_id);
+CREATE INDEX IF NOT EXISTS idx_relationships_chronicle ON relationships(chronicle_id);
+CREATE INDEX IF NOT EXISTS idx_rolls_chronicle ON dice_rolls(chronicle_id);
+"""
+
+
+# ---------------------------------------------------------------------------
+# Serializadores de filas
+# ---------------------------------------------------------------------------
+
+
+def serialize_chronicle(row: sqlite3.Row) -> dict[str, Any]:
+    return dict(row)
+
+
+def serialize_character(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    data["is_secret"] = bool(data["is_secret"])
+    data["disciplines"] = _parse_json(data.pop("disciplines_json", "[]"), [])
+    data["traits"] = _parse_json(data.pop("traits_json", "{}"), {})
+    return data
+
+
+def serialize_scene(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    data["is_secret"] = bool(data["is_secret"])
+    data["character_ids"] = _parse_json(data.pop("character_ids_json", "[]"), [])
+    return data
+
+
+def serialize_key_point(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    data["is_secret"] = bool(data["is_secret"])
+    data["character_ids"] = _parse_json(data.pop("character_ids_json", "[]"), [])
+    return data
+
+
+def serialize_clock(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    data["is_secret"] = bool(data["is_secret"])
+    return data
+
+
+def serialize_relationship(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    data["bidirectional"] = bool(data["bidirectional"])
+    data["is_secret"] = bool(data["is_secret"])
+    return data
+
+
+def serialize_roll(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    data["is_secret"] = bool(data["is_secret"])
+    data["result"] = _parse_json(data.pop("result_json", "{}"), {})
+    return data
+
+
+# ---------------------------------------------------------------------------
+# Inicialización y semilla inicial
+# ---------------------------------------------------------------------------
+
+
+def init_db(db_path: Path | str = DEFAULT_DB_PATH, seed_demo: bool = True) -> None:
+    with get_connection(db_path) as conn:
+        conn.executescript(SCHEMA_SQL)
+        conn.commit()
+        if seed_demo:
+            count = conn.execute("SELECT COUNT(*) FROM chronicles").fetchone()[0]
+            if count == 0:
+                _seed_demo_chronicle(conn)
+                conn.commit()
+
+
+def _seed_demo_chronicle(conn: sqlite3.Connection) -> None:
+    now = _now_iso()
+    cur = conn.execute(
+        """
+        INSERT INTO chronicles (title, edition, setting, synopsis, tenets, current_session, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "Madrid Nocturno: Sangre en el Retiro",
+            "V5",
+            "Madrid, 2026 — Camarilla bajo presión de la Segunda Inquisición",
+            (
+                "Una redada silenciosa en una galería de arte cerca del Parque del Retiro ha "
+                "dejado un vídeo filtrado en la red oscura y al Sheriff sin rastro. La coterie "
+                "debe contener la brecha antes del próximo Elíseo mientras decide en quién confiar."
+            ),
+            (
+                "1. Nunca derrames sangre frente a los inocentes.\n"
+                "2. La deuda de un Vástago pesa más que el acero.\n"
+                "3. Protege a tu Piedra de Toque de los ojos de la Bestia."
+            ),
+            2,
+            now,
+            now,
+        ),
+    )
+    cid = cur.lastrowid
+
+    characters_seed = [
+        {
+            "role": "pc",
+            "name": "Clara Mendoza",
+            "alias": "La Sombra de Atocha",
+            "player_name": "Elena",
+            "clan": "Lasombra",
+            "sect": "Camarilla",
+            "generation": "12.ª",
+            "predator_type": "Sirena",
+            "concept": "Curadora de arte en deuda con la Torre",
+            "sire": "Don Álvaro de Velasco",
+            "nature_demeanor": "Ambiciosa",
+            "threat_level": "Media",
+            "status": "Activo",
+            "is_secret": 0,
+            "health_max": 6,
+            "health_superficial": 1,
+            "health_aggravated": 0,
+            "health_bashing": 0,
+            "willpower_max": 7,
+            "willpower_superficial": 2,
+            "willpower_aggravated": 0,
+            "hunger": 2,
+            "blood_potency": 1,
+            "blood_pool": 10,
+            "blood_pool_max": 11,
+            "humanity": 7,
+            "stains": 1,
+            "disciplines": [
+                {"name": "Olvido", "level": 3},
+                {"name": "Dominación", "level": 2},
+                {"name": "Potencia", "level": 1},
+            ],
+            "traits": {
+                "attributes": {"Fuerza": 2, "Destreza": 3, "Resistencia": 2, "Carisma": 3, "Manipulación": 4, "Compostura": 3, "Inteligencia": 3, "Astucia": 3, "Resolución": 4},
+                "skills": {"Atletismo": 1, "Sigilo": 2, "Etiqueta": 3, "Intimidación": 2, "Perspicacia": 3, "Persuasión": 3, "Subterfugio": 3, "Academicismo": 3, "Consciencia": 2, "Finanzas": 2, "Investigación": 2, "Ocultismo": 2, "Política": 2},
+                "specialties": [{"skill": "Etiqueta", "name": "Galerías y Elíseo"}, {"skill": "Subterfugio", "name": "Seducción"}],
+                "virtues": {},
+                "merits_flaws": "Contactos (Prensa de arte, 2) · Recursos (3) · Defecto: Enemigo en el Sabbat (1).",
+            },
+            "ambition_desire": "Ambición: Obtener dominio propio en Salamanca. Deseo: Conseguir el archivo sin que el Príncipe lo lea.",
+            "touchstones": "Sofía Mendoza (hermana menor, restauradora en el Prado).",
+            "quick_pool": 7,
+            "general_difficulty": 3,
+            "motivations": "Demostrar que su conversión a la Camarilla no fue un error.",
+            "notes": "Guarda una llave antigua del sótano del Elíseo.",
+            "secret_notes": "Su Sire le envió un mensaje cifrado exigiendo que destruya cualquier mención al 'Códice de San Isidro'.",
+            "graph_x": -180,
+            "graph_y": -110,
+        },
+        {
+            "role": "pc",
+            "name": "Mateo Navarro",
+            "alias": "El Forense",
+            "player_name": "Carlos",
+            "clan": "Malkavian",
+            "sect": "Camarilla",
+            "generation": "13.ª",
+            "predator_type": "Sanguijuela",
+            "concept": "Médico forense que escucha el latido de los muertos",
+            "sire": "Inés del Barrio",
+            "nature_demeanor": "Analítico",
+            "threat_level": "Media",
+            "status": "Activo",
+            "is_secret": 0,
+            "health_max": 7,
+            "health_superficial": 0,
+            "health_aggravated": 0,
+            "health_bashing": 0,
+            "willpower_max": 8,
+            "willpower_superficial": 1,
+            "willpower_aggravated": 0,
+            "hunger": 1,
+            "blood_potency": 1,
+            "blood_pool": 10,
+            "blood_pool_max": 10,
+            "humanity": 8,
+            "stains": 0,
+            "disciplines": [
+                {"name": "Auspex", "level": 3},
+                {"name": "Ofuscación", "level": 2},
+                {"name": "Dominación", "level": 1},
+            ],
+            "traits": {
+                "attributes": {"Fuerza": 2, "Destreza": 2, "Resistencia": 3, "Carisma": 2, "Manipulación": 2, "Compostura": 4, "Inteligencia": 4, "Astucia": 4, "Resolución": 4},
+                "skills": {"Armas de Fuego": 1, "Conducir": 1, "Sigilo": 2, "Callejeo": 1, "Perspicacia": 3, "Subterfugio": 1, "Academicismo": 2, "Ciencia": 3, "Consciencia": 3, "Investigación": 4, "Medicina": 4, "Ocultismo": 2, "Tecnología": 2},
+                "specialties": [{"skill": "Medicina", "name": "Forense"}, {"skill": "Investigación", "name": "Escenas del crimen"}],
+                "virtues": {},
+                "merits_flaws": "Aliado (Médico de guardia, 2) · Refugio (Apartamento cerca de la morgue, 1) · Defecto: Preocupación por los mortales (1).",
+            },
+            "ambition_desire": "Ambición: Descifrar la Red de la Locura de Madrid. Deseo: Recuperar el cadáver desaparecido del Instituto Anatómico.",
+            "touchstones": "Dr. Tomás Herrera (antiguo mentor en la morgue).",
+            "quick_pool": 6,
+            "general_difficulty": 3,
+            "motivations": "Proteger a los mortales olvidados por la ciudad.",
+            "notes": "Tiene visiones breves cuando toca objetos bañados en Vitae.",
+            "secret_notes": "Una voz de la Red le susurró que 'la llave sangra dentro de la fuente del Ángel Caído'.",
+            "graph_x": 0,
+            "graph_y": -185,
+        },
+        {
+            "role": "pc",
+            "name": "Valeria Cruz",
+            "alias": "Brava",
+            "player_name": "Lucía",
+            "clan": "Brujah",
+            "sect": "Anarquista",
+            "generation": "11.ª",
+            "predator_type": "Gato Callejero",
+            "concept": "Mecánica nocturna y antigua boxeadera en Lavapiés",
+            "sire": "Julián 'El Martillo' Ríos",
+            "nature_demeanor": "Protectora",
+            "threat_level": "Alta",
+            "status": "Activo",
+            "is_secret": 0,
+            "health_max": 8,
+            "health_superficial": 2,
+            "health_aggravated": 1,
+            "health_bashing": 0,
+            "willpower_max": 6,
+            "willpower_superficial": 0,
+            "willpower_aggravated": 0,
+            "hunger": 3,
+            "blood_potency": 2,
+            "blood_pool": 11,
+            "blood_pool_max": 12,
+            "humanity": 6,
+            "stains": 2,
+            "disciplines": [
+                {"name": "Celeridad", "level": 3},
+                {"name": "Potencia", "level": 2},
+                {"name": "Presencia", "level": 1},
+            ],
+            "traits": {
+                "attributes": {"Fuerza": 4, "Destreza": 3, "Resistencia": 4, "Carisma": 3, "Manipulación": 2, "Compostura": 2, "Inteligencia": 2, "Astucia": 3, "Resolución": 3},
+                "skills": {"Armas Cuerpo a Cuerpo": 2, "Atletismo": 3, "Conducir": 3, "Latrocinio": 2, "Pelea": 4, "Sigilo": 2, "Supervivencia": 1, "Callejeo": 3, "Intimidación": 3, "Liderazgo": 1, "Persuasión": 1, "Consciencia": 2, "Tecnología": 2},
+                "specialties": [{"skill": "Pelea", "name": "Boxeo"}, {"skill": "Conducir", "name": "Motocicletas"}],
+                "virtues": {},
+                "merits_flaws": "Contactos (Talleres de Lavapiés, 2) · Rebaño (Gimnasio nocturno, 1) · Defecto: Conocido por la Camarilla (1).",
+            },
+            "ambition_desire": "Ambición: Mantener Lavapiés fuera de las garras de la Camarilla. Deseo: Encontrar a su contacto desaparecido, Dani.",
+            "touchstones": "Marta Orozco (dueña del gimnasio donde entrenaba).",
+            "quick_pool": 8,
+            "general_difficulty": 3,
+            "motivations": "Lealtad a su barrio y odio visceral a los abusos del Príncipe.",
+            "notes": "Debe una Prestación Menor a Clara por encubrir su moto tras la persecución.",
+            "secret_notes": "Todavía no sabe que Dani vendió coordenadas a la célula de la Segunda Inquisición.",
+            "graph_x": 180,
+            "graph_y": -110,
+        },
+        {
+            "role": "npc",
+            "name": "Doña Beatriz de Montalbán",
+            "alias": "La Guardiana del Retiro",
+            "player_name": "",
+            "clan": "Ventrue",
+            "sect": "Camarilla",
+            "generation": "8.ª",
+            "predator_type": "Sangre Azul",
+            "concept": "Senescal impecable y estratega del Elíseo",
+            "sire": "Cardenal Rodrigo de Alarcón",
+            "nature_demeanor": "Calculadora",
+            "threat_level": "Extrema",
+            "status": "Activo",
+            "is_secret": 0,
+            "health_max": 8,
+            "health_superficial": 0,
+            "health_aggravated": 0,
+            "health_bashing": 0,
+            "willpower_max": 9,
+            "willpower_superficial": 0,
+            "willpower_aggravated": 0,
+            "hunger": 1,
+            "blood_potency": 3,
+            "blood_pool": 14,
+            "blood_pool_max": 15,
+            "humanity": 5,
+            "stains": 0,
+            "disciplines": [
+                {"name": "Dominación", "level": 4},
+                {"name": "Presencia", "level": 4},
+                {"name": "Fortaleza", "level": 3},
+            ],
+            "traits": {},
+            "ambition_desire": "Reclamar la praxis de Madrid si el Príncipe muestra debilidad.",
+            "touchstones": "Colección privada de retratos de la Corte de Carlos III.",
+            "quick_pool": 9,
+            "general_difficulty": 5,
+            "motivations": "Preservar la Mascarada a cualquier precio y usar a la coterie como peón desechable.",
+            "notes": "Ofrece Prestaciones Menores a cambio de silenciar el escándalo antes del alba.",
+            "secret_notes": "Mantiene contacto indirecto con un informante del CNI para desviar la atención hacia los Anarquistas.",
+            "graph_x": -220,
+            "graph_y": 95,
+        },
+        {
+            "role": "antagonist",
+            "name": "Comandante Javier Salgado",
+            "alias": "Lanza Cero",
+            "player_name": "",
+            "clan": "Mortal / SI",
+            "sect": "Segunda Inquisición",
+            "generation": "Mortal",
+            "predator_type": "Cazador táctico",
+            "concept": "Oficial de la unidad encubierta 'Operación Lucero'",
+            "sire": "",
+            "nature_demeanor": "Implacable",
+            "threat_level": "Alta",
+            "status": "Activo",
+            "is_secret": 1,
+            "health_max": 7,
+            "health_superficial": 0,
+            "health_aggravated": 0,
+            "health_bashing": 0,
+            "willpower_max": 7,
+            "willpower_superficial": 0,
+            "willpower_aggravated": 0,
+            "hunger": 0,
+            "blood_potency": 0,
+            "blood_pool": 0,
+            "blood_pool_max": 0,
+            "humanity": 6,
+            "stains": 0,
+            "disciplines": [
+                {"name": "Fe Verdadera / Equipo Térmico", "level": 2},
+            ],
+            "traits": {},
+            "ambition_desire": "Identificar el refugio principal de la Camarilla antes de fin de mes.",
+            "touchstones": "Su fe en el protocolo de contención nacional.",
+            "quick_pool": 7,
+            "general_difficulty": 4,
+            "motivations": "No subestima a los 'blancos nocturnos'; evita el combate abierto si no tiene ventaja térmica.",
+            "notes": "Vigilado únicamente por drones con cámaras infrarrojas sobre el Retiro.",
+            "secret_notes": "Tiene en su poder una copia intacta del vídeo de la galería y prepara una emboscada con munición incendiaria.",
+            "graph_x": 220,
+            "graph_y": 95,
+        },
+        {
+            "role": "antagonist",
+            "name": "Soren 'El Alquimista'",
+            "alias": "Cuervo de Cristal",
+            "player_name": "",
+            "clan": "Sangre Débil",
+            "sect": "Independiente",
+            "generation": "14.ª",
+            "predator_type": "Mercader",
+            "concept": "Contrabandista de fórmulas de Sangre Débil",
+            "sire": "Desconocido",
+            "nature_demeanor": "Esquivo",
+            "threat_level": "Media",
+            "status": "Desaparecido",
+            "is_secret": 0,
+            "health_max": 5,
+            "health_superficial": 0,
+            "health_aggravated": 0,
+            "health_bashing": 0,
+            "willpower_max": 5,
+            "willpower_superficial": 1,
+            "willpower_aggravated": 0,
+            "hunger": 2,
+            "blood_potency": 0,
+            "blood_pool": 6,
+            "blood_pool_max": 10,
+            "humanity": 7,
+            "stains": 0,
+            "disciplines": [
+                {"name": "Alquimia de Sangre Débil", "level": 3},
+            ],
+            "traits": {},
+            "ambition_desire": "Vender su nueva fórmula 'Ceniza Fría' al mejor postor.",
+            "touchstones": "Un pequeño invernadero clandestino en Carabanchel.",
+            "quick_pool": 5,
+            "general_difficulty": 3,
+            "motivations": "Sobrevivir entre la Camarilla y la Segunda Inquisición.",
+            "notes": "Última vez visto saliendo por la puerta trasera de la galería durante el ataque.",
+            "secret_notes": "Creó la fórmula que permite ocultar el frío corporal ante cámaras térmicas por 10 minutos.",
+            "graph_x": 0,
+            "graph_y": 200,
+        },
+        {
+            "role": "npc",
+            "name": "Sheriff Marcos Serrano",
+            "alias": "La Mano del Príncipe",
+            "player_name": "",
+            "clan": "Nosferatu",
+            "sect": "Camarilla",
+            "generation": "9.ª",
+            "predator_type": "Carroñero",
+            "concept": "Ejecutor pragmático que desapareció hace tres noches",
+            "sire": "Abuelo Mateo",
+            "nature_demeanor": "Estoico",
+            "threat_level": "Alta",
+            "status": "Desaparecido",
+            "is_secret": 0,
+            "health_max": 8,
+            "health_superficial": 3,
+            "health_aggravated": 0,
+            "health_bashing": 0,
+            "willpower_max": 7,
+            "willpower_superficial": 0,
+            "willpower_aggravated": 0,
+            "hunger": 2,
+            "blood_potency": 2,
+            "blood_pool": 12,
+            "blood_pool_max": 13,
+            "humanity": 6,
+            "stains": 0,
+            "disciplines": [
+                {"name": "Ofuscación", "level": 4},
+                {"name": "Animalismo", "level": 3},
+                {"name": "Potencia", "level": 3},
+            ],
+            "traits": {},
+            "ambition_desire": "Limpiar las alcantarillas de intrusos.",
+            "touchstones": "La colonia de cuervos que anida junto a la Puerta de Alcalá.",
+            "quick_pool": 8,
+            "general_difficulty": 4,
+            "motivations": "Honor silencioso: solo obedecía al Príncipe mientras no sacrificara a su clan.",
+            "notes": "Dejó un sello de cera rota con un murciélago en el despacho de la galería.",
+            "secret_notes": "Está oculto y herido bajo el Palacio de Cristal tras sobrevivir a una emboscada de Salgado.",
+            "graph_x": -10,
+            "graph_y": 25,
+        },
+    ]
+
+    char_ids: dict[str, int] = {}
+    for ch in characters_seed:
+        cur = conn.execute(
+            """
+            INSERT INTO characters (
+                chronicle_id, role, name, alias, player_name, clan, sect, generation,
+                predator_type, concept, sire, nature_demeanor, threat_level, status,
+                is_secret, health_max, health_superficial, health_aggravated, health_bashing,
+                willpower_max, willpower_superficial, willpower_aggravated, hunger,
+                blood_potency, blood_pool, blood_pool_max, humanity, stains,
+                disciplines_json, traits_json, ambition_desire, touchstones,
+                quick_pool, general_difficulty, motivations, notes, secret_notes,
+                graph_x, graph_y, created_at, updated_at
+            ) VALUES (
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            )
+            """,
+            (
+                cid,
+                ch["role"],
+                ch["name"],
+                ch["alias"],
+                ch["player_name"],
+                ch["clan"],
+                ch["sect"],
+                ch["generation"],
+                ch["predator_type"],
+                ch["concept"],
+                ch["sire"],
+                ch["nature_demeanor"],
+                ch["threat_level"],
+                ch["status"],
+                ch["is_secret"],
+                ch["health_max"],
+                ch["health_superficial"],
+                ch["health_aggravated"],
+                ch["health_bashing"],
+                ch["willpower_max"],
+                ch["willpower_superficial"],
+                ch["willpower_aggravated"],
+                ch["hunger"],
+                ch["blood_potency"],
+                ch["blood_pool"],
+                ch["blood_pool_max"],
+                ch["humanity"],
+                ch["stains"],
+                json.dumps(ch["disciplines"], ensure_ascii=False),
+                json.dumps(ch["traits"], ensure_ascii=False),
+                ch["ambition_desire"],
+                ch["touchstones"],
+                ch["quick_pool"],
+                ch["general_difficulty"],
+                ch["motivations"],
+                ch["notes"],
+                ch["secret_notes"],
+                ch["graph_x"],
+                ch["graph_y"],
+                now,
+                now,
+            ),
+        )
+        char_ids[ch["name"]] = cur.lastrowid
+
+    clara = char_ids["Clara Mendoza"]
+    mateo = char_ids["Mateo Navarro"]
+    valeria = char_ids["Valeria Cruz"]
+    beatriz = char_ids["Doña Beatriz de Montalbán"]
+    salgado = char_ids["Comandante Javier Salgado"]
+    soren = char_ids["Soren 'El Alquimista'"]
+    marcos = char_ids["Sheriff Marcos Serrano"]
+
+    # Escenas
+    scenes_seed = [
+        (
+            1,
+            1,
+            "Cenizas en la Galería Velázquez",
+            "Galería de Arte Velázquez, Barrio de Salamanca",
+            "Investigación",
+            "Completada",
+            "Olor a ozono, cristal roto bajo los zapatos y el zumbido distante de sirenas policiales.",
+            "Asegurar las cámaras de seguridad antes de que llegue la policía científica.",
+            "Un guardia mortal todavía agoniza y recuerda la silueta sombría de Clara.",
+            "La coterie recuperó el disco duro dañado y encontró un sello de cera roto del Sheriff.",
+            "Lograron salir por la alcantarilla dejando la pista de una furgoneta blanca sin matrícula.",
+            0,
+            "Las imágenes de la cámara exterior ya fueron interceptadas por Operación Lucero.",
+            [clara, mateo, valeria],
+        ),
+        (
+            2,
+            1,
+            "Audiencia en el Elíseo de Neptuno",
+            "Salón privado del Hotel Palace (Elíseo)",
+            "Social",
+            "En curso",
+            "Piano de cola en penumbra, copas de cristal carmesí intactas y miradas afiladas de Arpias.",
+            "Convencer a Doña Beatriz de que la brecha está contenida y negociar tiempo.",
+            "Un Toreador acusa públicamente a Valeria de haber introducido anarquistas en el distrito.",
+            "La Senescal concede 48 horas para localizar al Sheriff Serrano y destruir el vídeo.",
+            "",
+            0,
+            "Beatriz quiere que la coterie fracase parcialmente para forzar la caída del Príncipe.",
+            [clara, mateo, valeria, beatriz],
+        ),
+        (
+            2,
+            2,
+            "La Fuente del Ángel Caído",
+            "Parque del Retiro — 02:30 de la madrugada",
+            "Acción / Terror",
+            "Planeada",
+            "Niebla fría sobre el estanque, murmullos entre los cipreses y el brillo verde de drones lejanos.",
+            "Seguir el rastro de sangre del Sheriff Serrano y contactar con Soren.",
+            "Equipo táctico de la Segunda Inquisición vigilando los perímetros con sensores térmicos.",
+            "Posible alianza frágil con Soren para usar Ceniza Fría y burlar los drones.",
+            "",
+            1,
+            "El Comandante Salgado coordina la redada desde una furgoneta aparcada en Alfonso XII.",
+            [clara, mateo, valeria, soren, marcos, salgado],
+        ),
+    ]
+
+    scene_ids: list[int] = []
+    for sc in scenes_seed:
+        cur = conn.execute(
+            """
+            INSERT INTO scenes (
+                chronicle_id, session_number, scene_order, title, location, scene_type,
+                status, mood_sensory, objectives, complications, summary, resolution,
+                is_secret, secret_notes, character_ids_json, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                cid,
+                sc[0],
+                sc[1],
+                sc[2],
+                sc[3],
+                sc[4],
+                sc[5],
+                sc[6],
+                sc[7],
+                sc[8],
+                sc[9],
+                sc[10],
+                sc[11],
+                sc[12],
+                json.dumps(sc[13], ensure_ascii=False),
+                now,
+                now,
+            ),
+        )
+        scene_ids.append(cur.lastrowid)
+
+    # Puntos clave
+    keypoints_seed = [
+        (
+            scene_ids[0],
+            "Pista",
+            "Sello de cera del Sheriff Serrano",
+            "Hallado bajo la vitrina destrozada de la galería. Indica que Serrano estaba dentro durante la redada.",
+            "Revelado",
+            "Alta",
+            0,
+            "El borde del sello lleva rastros de sangre de Nosferatu mezclada con ceniza química.",
+            [marcos, mateo],
+            "",
+            "",
+            "",
+        ),
+        (
+            scene_ids[0],
+            "Ruptura de Mascarada",
+            "Vídeo filtrado en red oscura",
+            "Un archivo de 18 segundos muestra un salto sobrehumano y sombras antinaturales en el callejón.",
+            "Sospechado",
+            "Crítica",
+            0,
+            "El archivo original tiene una marca de agua del teléfono de Dani, el contacto de Valeria.",
+            [clara, valeria, salgado],
+            "",
+            "",
+            "",
+        ),
+        (
+            scene_ids[1],
+            "Prestación",
+            "Prestación Menor: Valeria → Clara",
+            "Clara borró el registro de la moto de Valeria del archivo policial de tráfico.",
+            "Revelado",
+            "Media",
+            0,
+            "",
+            [valeria, clara],
+            "Menor",
+            "Valeria Cruz",
+            "Clara Mendoza",
+        ),
+        (
+            scene_ids[2],
+            "Secreto",
+            "Fórmula 'Ceniza Fría'",
+            "Soren desarrolló un brebaje de Alquimia de Sangre Débil que anula la firma térmica y el rubor de la vida.",
+            "Oculto",
+            "Alta",
+            1,
+            "Si la Camarilla descubre que funciona, querrán capturar vivo a Soren.",
+            [soren, salgado],
+            "",
+            "",
+            "",
+        ),
+        (
+            scene_ids[1],
+            "Punto Clave",
+            "El ultimátum de 48 horas",
+            "Doña Beatriz exige la cabeza del responsable antes del alba del viernes.",
+            "Revelado",
+            "Alta",
+            0,
+            "Si fallan, proclamará una Caza de Sangre sobre el barrio de Lavapiés como distracción.",
+            [beatriz, clara, mateo, valeria],
+            "",
+            "",
+            "",
+        ),
+    ]
+
+    for kp in keypoints_seed:
+        conn.execute(
+            """
+            INSERT INTO key_points (
+                chronicle_id, scene_id, category, title, description, visibility,
+                importance, is_secret, secret_notes, character_ids_json,
+                boon_type, boon_debtor, boon_creditor, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                cid,
+                kp[0],
+                kp[1],
+                kp[2],
+                kp[3],
+                kp[4],
+                kp[5],
+                kp[6],
+                kp[7],
+                json.dumps(kp[8], ensure_ascii=False),
+                kp[9],
+                kp[10],
+                kp[11],
+                now,
+                now,
+            ),
+        )
+
+    # Relojes
+    clocks_seed = [
+        (
+            "Presión de la Segunda Inquisición",
+            "Al completarse, Operación Lucero lanza un asalto coordinado sobre el refugio de Salamanca.",
+            "Amenaza",
+            6,
+            2,
+            "Activo",
+            0,
+        ),
+        (
+            "Caída del Príncipe",
+            "Mide las maniobras ocultas de Doña Beatriz para deponer al Príncipe en el próximo Elíseo.",
+            "Intriga",
+            8,
+            3,
+            "Activo",
+            1,
+        ),
+    ]
+    for clk in clocks_seed:
+        conn.execute(
+            """
+            INSERT INTO clocks (
+                chronicle_id, title, description, clock_type, segments_total,
+                segments_filled, status, is_secret, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (cid, *clk, now, now),
+        )
+
+    # Relaciones
+    rels_seed = [
+        (clara, mateo, "Coterie", "Confianza frágil", 3, 1, 0, "Comparten las investigaciones de la galería."),
+        (mateo, valeria, "Coterie", "Compañeros de noche", 2, 1, 0, "Mateo la curó tras la huida de Salamanca."),
+        (clara, valeria, "Prestación", "Deuda Menor", 2, 0, 0, "Valeria le debe un favor por encubrir su moto."),
+        (beatriz, clara, "Rival", "Presión del Elíseo", 3, 0, 0, "Beatriz exige resultados inmediatos o retirará su favor."),
+        (clara, marcos, "Aliado", "Búsqueda común", 2, 1, 0, "El Sheriff la ayudó al llegar a la ciudad."),
+        (salgado, marcos, "Enemigo", "Cazador vs presa", 4, 0, 1, "Salgado hirió a Marcos durante la emboscada del Retiro."),
+        (soren, salgado, "Sospecha", "Objetivo prioritario", 3, 0, 1, "La SI rastrea el laboratorio clandestino de Soren."),
+        (valeria, soren, "Aliado", "Contacto callejero", 2, 1, 0, "Valeria conoce el taller donde Soren recoge suministros."),
+    ]
+    for rel in rels_seed:
+        conn.execute(
+            """
+            INSERT INTO relationships (
+                chronicle_id, source_id, target_id, rel_type, label, strength,
+                bidirectional, is_secret, notes, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (cid, *rel, now, now),
+        )
+
+    # Tirada de ejemplo
+    sample_roll = {
+        "mode": "v5_pool",
+        "edition": "V5",
+        "pool": 6,
+        "hunger": 2,
+        "difficulty": 3,
+        "hunger_count": 2,
+        "normal_count": 4,
+        "normal_dice": [7, 4, 8, 2],
+        "hunger_dice": [9, 6],
+        "normal_tens": 0,
+        "hunger_tens": 0,
+        "critical_pairs": 0,
+        "base_successes": 4,
+        "bonus_successes": 0,
+        "successes": 4,
+        "margin": 1,
+        "hunger_ones": 0,
+        "is_success": True,
+        "outcome": "success",
+        "outcome_label": "Éxito",
+        "willpower_rerolled": False,
+        "rerolled_indices": [],
+    }
+    conn.execute(
+        """
+        INSERT INTO dice_rolls (
+            chronicle_id, character_id, character_name, scene_id, mode, edition,
+            label, pool, hunger, difficulty, result_json, is_secret, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            cid,
+            mateo,
+            "Mateo Navarro",
+            scene_ids[0],
+            "v5_pool",
+            "V5",
+            "Astucia + Investigación (sello de cera)",
+            6,
+            2,
+            3,
+            json.dumps(sample_roll, ensure_ascii=False),
+            0,
+            now,
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Crónicas
+# ---------------------------------------------------------------------------
+
+
+def list_chronicles(db_path: Path | str = DEFAULT_DB_PATH) -> list[dict[str, Any]]:
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT c.*,
+                   (SELECT COUNT(*) FROM characters WHERE chronicle_id = c.id AND role = 'pc') AS pc_count,
+                   (SELECT COUNT(*) FROM characters WHERE chronicle_id = c.id AND role IN ('npc', 'antagonist')) AS npc_count,
+                   (SELECT COUNT(*) FROM scenes WHERE chronicle_id = c.id) AS scene_count,
+                   (SELECT COUNT(*) FROM key_points WHERE chronicle_id = c.id) AS key_point_count
+            FROM chronicles c
+            ORDER BY c.updated_at DESC, c.id DESC
+            """
+        ).fetchall()
+        return [serialize_chronicle(r) for r in rows]
+
+
+def get_chronicle(db_path: Path | str, chronicle_id: int) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT * FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone()
+        return serialize_chronicle(row) if row else None
+
+
+def create_chronicle(db_path: Path | str, payload: dict[str, Any]) -> dict[str, Any]:
+    title = str(payload.get("title", "")).strip()
+    if not title:
+        raise ValueError("El título de la crónica es obligatorio.")
+    edition = str(payload.get("edition", "V5")).upper()
+    if edition not in ("V5", "V20"):
+        raise ValueError("La edición debe ser 'V5' o 'V20'.")
+    now = _now_iso()
+    with get_connection(db_path) as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO chronicles (title, edition, setting, synopsis, tenets, current_session, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                title,
+                edition,
+                str(payload.get("setting", "")).strip(),
+                str(payload.get("synopsis", "")).strip(),
+                str(payload.get("tenets", "")).strip(),
+                max(1, _to_int(payload.get("current_session"), 1)),
+                now,
+                now,
+            ),
+        )
+        row = conn.execute("SELECT * FROM chronicles WHERE id = ?", (cur.lastrowid,)).fetchone()
+        conn.commit()
+        return serialize_chronicle(row)
+
+
+def update_chronicle(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT * FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone()
+        if not existing:
+            return None
+        title = str(payload.get("title", existing["title"])).strip()
+        if not title:
+            raise ValueError("El título de la crónica es obligatorio.")
+        edition = str(payload.get("edition", existing["edition"])).upper()
+        if edition not in ("V5", "V20"):
+            raise ValueError("La edición debe ser 'V5' o 'V20'.")
+        now = _now_iso()
+        conn.execute(
+            """
+            UPDATE chronicles
+            SET title = ?, edition = ?, setting = ?, synopsis = ?, tenets = ?,
+                current_session = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                title,
+                edition,
+                str(payload.get("setting", existing["setting"])).strip(),
+                str(payload.get("synopsis", existing["synopsis"])).strip(),
+                str(payload.get("tenets", existing["tenets"])).strip(),
+                max(1, _to_int(payload.get("current_session"), existing["current_session"])),
+                now,
+                chronicle_id,
+            ),
+        )
+        row = conn.execute("SELECT * FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone()
+        conn.commit()
+        return serialize_chronicle(row)
+
+
+def delete_chronicle(db_path: Path | str, chronicle_id: int) -> bool:
+    with get_connection(db_path) as conn:
+        cur = conn.execute("DELETE FROM chronicles WHERE id = ?", (chronicle_id,))
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def _touch_chronicle(conn: sqlite3.Connection, chronicle_id: int) -> None:
+    conn.execute("UPDATE chronicles SET updated_at = ? WHERE id = ?", (_now_iso(), chronicle_id))
+
+
+def get_overview(db_path: Path | str, chronicle_id: int) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        ch = conn.execute("SELECT * FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone()
+        if not ch:
+            return None
+        characters = [
+            serialize_character(r)
+            for r in conn.execute(
+                "SELECT * FROM characters WHERE chronicle_id = ? ORDER BY role ASC, name COLLATE NOCASE ASC",
+                (chronicle_id,),
+            ).fetchall()
+        ]
+        scenes = [
+            serialize_scene(r)
+            for r in conn.execute(
+                "SELECT * FROM scenes WHERE chronicle_id = ? ORDER BY session_number DESC, scene_order ASC, id ASC",
+                (chronicle_id,),
+            ).fetchall()
+        ]
+        key_points = [
+            serialize_key_point(r)
+            for r in conn.execute(
+                "SELECT * FROM key_points WHERE chronicle_id = ? ORDER BY id DESC",
+                (chronicle_id,),
+            ).fetchall()
+        ]
+        clocks = [
+            serialize_clock(r)
+            for r in conn.execute(
+                "SELECT * FROM clocks WHERE chronicle_id = ? ORDER BY id ASC",
+                (chronicle_id,),
+            ).fetchall()
+        ]
+        relationships = [
+            serialize_relationship(r)
+            for r in conn.execute(
+                "SELECT * FROM relationships WHERE chronicle_id = ? ORDER BY id ASC",
+                (chronicle_id,),
+            ).fetchall()
+        ]
+        rolls = [
+            serialize_roll(r)
+            for r in conn.execute(
+                "SELECT * FROM dice_rolls WHERE chronicle_id = ? ORDER BY id DESC LIMIT 100",
+                (chronicle_id,),
+            ).fetchall()
+        ]
+        return {
+            "chronicle": serialize_chronicle(ch),
+            "characters": characters,
+            "scenes": scenes,
+            "key_points": key_points,
+            "clocks": clocks,
+            "relationships": relationships,
+            "rolls": rolls,
+        }
+
+
+# ---------------------------------------------------------------------------
+# Personajes (PJs, PNJs, Antagonistas)
+# ---------------------------------------------------------------------------
+
+
+def _default_role_position(conn: sqlite3.Connection, chronicle_id: int) -> tuple[float, float]:
+    count = conn.execute(
+        "SELECT COUNT(*) FROM characters WHERE chronicle_id = ?",
+        (chronicle_id,),
+    ).fetchone()[0]
+    import math
+
+    angle = (count * 2.39996)  # ángulo áureo
+    radius = 120 + (count % 4) * 45
+    return round(math.cos(angle) * radius, 1), round(math.sin(angle) * radius, 1)
+
+
+def create_character(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    name = str(payload.get("name", "")).strip()
+    if not name:
+        raise ValueError("El nombre del personaje es obligatorio.")
+    role = str(payload.get("role", "npc")).lower()
+    if role not in ("pc", "npc", "antagonist"):
+        raise ValueError("Rol inválido. Usa 'pc', 'npc' o 'antagonist'.")
+    now = _now_iso()
+    with get_connection(db_path) as conn:
+        if not conn.execute("SELECT 1 FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone():
+            raise LookupError("Crónica no encontrada.")
+        gx, gy = _default_role_position(conn, chronicle_id)
+        cur = conn.execute(
+            """
+            INSERT INTO characters (
+                chronicle_id, role, name, alias, player_name, clan, sect, generation,
+                predator_type, concept, sire, nature_demeanor, threat_level, status,
+                is_secret, health_max, health_superficial, health_aggravated, health_bashing,
+                willpower_max, willpower_superficial, willpower_aggravated, hunger,
+                blood_potency, blood_pool, blood_pool_max, humanity, stains,
+                disciplines_json, traits_json, ambition_desire, touchstones,
+                quick_pool, general_difficulty, motivations, notes, secret_notes,
+                graph_x, graph_y, created_at, updated_at
+            ) VALUES (
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            )
+            """,
+            (
+                chronicle_id,
+                role,
+                name,
+                str(payload.get("alias", "")).strip(),
+                str(payload.get("player_name", "")).strip(),
+                str(payload.get("clan", "")).strip(),
+                str(payload.get("sect", "")).strip(),
+                str(payload.get("generation", "")).strip(),
+                str(payload.get("predator_type", "")).strip(),
+                str(payload.get("concept", "")).strip(),
+                str(payload.get("sire", "")).strip(),
+                str(payload.get("nature_demeanor", "")).strip(),
+                str(payload.get("threat_level", "Media")).strip(),
+                str(payload.get("status", "Activo")).strip(),
+                _to_bool(payload.get("is_secret", False)),
+                max(1, _to_int(payload.get("health_max"), 7)),
+                max(0, _to_int(payload.get("health_superficial"), 0)),
+                max(0, _to_int(payload.get("health_aggravated"), 0)),
+                max(0, _to_int(payload.get("health_bashing"), 0)),
+                max(1, _to_int(payload.get("willpower_max"), 6)),
+                max(0, _to_int(payload.get("willpower_superficial"), 0)),
+                max(0, _to_int(payload.get("willpower_aggravated"), 0)),
+                max(0, min(5, _to_int(payload.get("hunger"), 1))),
+                max(0, min(10, _to_int(payload.get("blood_potency"), 1))),
+                max(0, _to_int(payload.get("blood_pool"), 10)),
+                max(0, _to_int(payload.get("blood_pool_max"), 10)),
+                max(0, min(10, _to_int(payload.get("humanity"), 7))),
+                max(0, min(10, _to_int(payload.get("stains"), 0))),
+                _dump_json(payload.get("disciplines"), []),
+                _dump_json(payload.get("traits"), {}),
+                str(payload.get("ambition_desire", "")).strip(),
+                str(payload.get("touchstones", "")).strip(),
+                max(1, min(30, _to_int(payload.get("quick_pool"), 5))),
+                max(1, min(10, _to_int(payload.get("general_difficulty"), 3))),
+                str(payload.get("motivations", "")).strip(),
+                str(payload.get("notes", "")).strip(),
+                str(payload.get("secret_notes", "")).strip(),
+                _to_float(payload.get("graph_x"), gx),
+                _to_float(payload.get("graph_y"), gy),
+                now,
+                now,
+            ),
+        )
+        _touch_chronicle(conn, chronicle_id)
+        row = conn.execute("SELECT * FROM characters WHERE id = ?", (cur.lastrowid,)).fetchone()
+        conn.commit()
+        return serialize_character(row)
+
+
+def update_character(db_path: Path | str, character_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT * FROM characters WHERE id = ?", (character_id,)).fetchone()
+        if not existing:
+            return None
+        name = str(payload.get("name", existing["name"])).strip()
+        if not name:
+            raise ValueError("El nombre del personaje es obligatorio.")
+        role = str(payload.get("role", existing["role"])).lower()
+        if role not in ("pc", "npc", "antagonist"):
+            raise ValueError("Rol inválido.")
+        now = _now_iso()
+        conn.execute(
+            """
+            UPDATE characters
+            SET role = ?, name = ?, alias = ?, player_name = ?, clan = ?, sect = ?,
+                generation = ?, predator_type = ?, concept = ?, sire = ?, nature_demeanor = ?,
+                threat_level = ?, status = ?, is_secret = ?,
+                health_max = ?, health_superficial = ?, health_aggravated = ?, health_bashing = ?,
+                willpower_max = ?, willpower_superficial = ?, willpower_aggravated = ?,
+                hunger = ?, blood_potency = ?, blood_pool = ?, blood_pool_max = ?,
+                humanity = ?, stains = ?, disciplines_json = ?, traits_json = ?,
+                ambition_desire = ?, touchstones = ?, quick_pool = ?, general_difficulty = ?,
+                motivations = ?, notes = ?, secret_notes = ?,
+                graph_x = ?, graph_y = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                role,
+                name,
+                str(payload.get("alias", existing["alias"])).strip(),
+                str(payload.get("player_name", existing["player_name"])).strip(),
+                str(payload.get("clan", existing["clan"])).strip(),
+                str(payload.get("sect", existing["sect"])).strip(),
+                str(payload.get("generation", existing["generation"])).strip(),
+                str(payload.get("predator_type", existing["predator_type"])).strip(),
+                str(payload.get("concept", existing["concept"])).strip(),
+                str(payload.get("sire", existing["sire"])).strip(),
+                str(payload.get("nature_demeanor", existing["nature_demeanor"])).strip(),
+                str(payload.get("threat_level", existing["threat_level"])).strip(),
+                str(payload.get("status", existing["status"])).strip(),
+                _to_bool(payload["is_secret"]) if "is_secret" in payload else existing["is_secret"],
+                max(1, _to_int(payload.get("health_max"), existing["health_max"])),
+                max(0, _to_int(payload.get("health_superficial"), existing["health_superficial"])),
+                max(0, _to_int(payload.get("health_aggravated"), existing["health_aggravated"])),
+                max(0, _to_int(payload.get("health_bashing"), existing["health_bashing"])),
+                max(1, _to_int(payload.get("willpower_max"), existing["willpower_max"])),
+                max(0, _to_int(payload.get("willpower_superficial"), existing["willpower_superficial"])),
+                max(0, _to_int(payload.get("willpower_aggravated"), existing["willpower_aggravated"])),
+                max(0, min(5, _to_int(payload.get("hunger"), existing["hunger"]))),
+                max(0, min(10, _to_int(payload.get("blood_potency"), existing["blood_potency"]))),
+                max(0, _to_int(payload.get("blood_pool"), existing["blood_pool"])),
+                max(0, _to_int(payload.get("blood_pool_max"), existing["blood_pool_max"])),
+                max(0, min(10, _to_int(payload.get("humanity"), existing["humanity"]))),
+                max(0, min(10, _to_int(payload.get("stains"), existing["stains"]))),
+                _dump_json(payload["disciplines"], []) if "disciplines" in payload else existing["disciplines_json"],
+                _dump_json(payload["traits"], {}) if "traits" in payload else existing["traits_json"],
+                str(payload.get("ambition_desire", existing["ambition_desire"])).strip(),
+                str(payload.get("touchstones", existing["touchstones"])).strip(),
+                max(1, min(30, _to_int(payload.get("quick_pool"), existing["quick_pool"]))),
+                max(1, min(10, _to_int(payload.get("general_difficulty"), existing["general_difficulty"]))),
+                str(payload.get("motivations", existing["motivations"])).strip(),
+                str(payload.get("notes", existing["notes"])).strip(),
+                str(payload.get("secret_notes", existing["secret_notes"])).strip(),
+                _to_float(payload.get("graph_x"), existing["graph_x"]),
+                _to_float(payload.get("graph_y"), existing["graph_y"]),
+                now,
+                character_id,
+            ),
+        )
+        _touch_chronicle(conn, existing["chronicle_id"])
+        row = conn.execute("SELECT * FROM characters WHERE id = ?", (character_id,)).fetchone()
+        conn.commit()
+        return serialize_character(row)
+
+
+TRACKER_LIMITS: dict[str, tuple[int, int]] = {
+    "health_max": (1, 20),
+    "health_superficial": (0, 20),
+    "health_aggravated": (0, 20),
+    "health_bashing": (0, 20),
+    "willpower_max": (1, 15),
+    "willpower_superficial": (0, 15),
+    "willpower_aggravated": (0, 15),
+    "hunger": (0, 5),
+    "blood_potency": (0, 10),
+    "blood_pool": (0, 50),
+    "blood_pool_max": (0, 50),
+    "humanity": (0, 10),
+    "stains": (0, 10),
+}
+
+
+def patch_character_trackers(
+    db_path: Path | str,
+    character_id: int,
+    payload: dict[str, Any],
+) -> dict[str, Any] | None:
+    updates: dict[str, int] = {}
+    for field, (lo, hi) in TRACKER_LIMITS.items():
+        if field in payload:
+            updates[field] = max(lo, min(hi, _to_int(payload[field], lo)))
+    if not updates:
+        raise ValueError("No se proporcionaron marcadores válidos para actualizar.")
+
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT * FROM characters WHERE id = ?", (character_id,)).fetchone()
+        if not existing:
+            return None
+        updates["updated_at"] = _now_iso()  # type: ignore[assignment]
+        set_clause = ", ".join(f"{k} = ?" for k in updates.keys())
+        values = list(updates.values()) + [character_id]
+        conn.execute(f"UPDATE characters SET {set_clause} WHERE id = ?", values)
+        _touch_chronicle(conn, existing["chronicle_id"])
+        row = conn.execute("SELECT * FROM characters WHERE id = ?", (character_id,)).fetchone()
+        conn.commit()
+        return serialize_character(row)
+
+
+def patch_character_position(
+    db_path: Path | str,
+    character_id: int,
+    graph_x: float,
+    graph_y: float,
+) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT id, chronicle_id FROM characters WHERE id = ?", (character_id,)).fetchone()
+        if not existing:
+            return None
+        conn.execute(
+            "UPDATE characters SET graph_x = ?, graph_y = ?, updated_at = ? WHERE id = ?",
+            (_to_float(graph_x, 0.0), _to_float(graph_y, 0.0), _now_iso(), character_id),
+        )
+        row = conn.execute("SELECT * FROM characters WHERE id = ?", (character_id,)).fetchone()
+        conn.commit()
+        return serialize_character(row)
+
+
+def patch_character_traits(
+    db_path: Path | str,
+    character_id: int,
+    payload: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Fusiona atributos, habilidades, especialidades, virtudes y ventajas en traits_json."""
+    if not isinstance(payload, dict):
+        raise ValueError("El cuerpo de traits debe ser un objeto JSON.")
+
+    allowed_keys = {"attributes", "skills", "specialties", "virtues", "merits_flaws"}
+    if "traits" in payload and isinstance(payload["traits"], dict):
+        incoming = payload["traits"]
+    else:
+        incoming = {k: v for k, v in payload.items() if k in allowed_keys}
+
+    if not incoming:
+        raise ValueError("No se proporcionaron rasgos válidos para actualizar.")
+
+    with get_connection(db_path) as conn:
+        existing = conn.execute(
+            "SELECT id, chronicle_id, traits_json FROM characters WHERE id = ?",
+            (character_id,),
+        ).fetchone()
+        if not existing:
+            return None
+
+        current = _parse_json(existing["traits_json"], {})
+        if not isinstance(current, dict):
+            current = {}
+
+        # Migración al vuelo si el personaje tenía el formato plano antiguo { "Fuerza": 2, ... }
+        if "attributes" not in current and any(isinstance(v, (int, float)) for v in current.values()):
+            current = {
+                "attributes": {k: int(v) for k, v in current.items() if isinstance(v, (int, float))},
+                "skills": {},
+                "specialties": [],
+                "virtues": {},
+                "merits_flaws": "",
+            }
+        else:
+            current.setdefault("attributes", {})
+            current.setdefault("skills", {})
+            current.setdefault("specialties", [])
+            current.setdefault("virtues", {})
+            current.setdefault("merits_flaws", "")
+
+        for dict_key in ("attributes", "skills", "virtues"):
+            if dict_key in incoming:
+                if not isinstance(incoming[dict_key], dict):
+                    raise ValueError(f"El campo '{dict_key}' debe ser un objeto.")
+                target_map = dict(current.get(dict_key) or {})
+                for k, v in incoming[dict_key].items():
+                    name = str(k).strip()
+                    if not name:
+                        continue
+                    target_map[name] = max(0, min(10, _to_int(v, 0)))
+                current[dict_key] = target_map
+
+        if "specialties" in incoming:
+            if not isinstance(incoming["specialties"], list):
+                raise ValueError("El campo 'specialties' debe ser una lista.")
+            cleaned_specs = []
+            for item in incoming["specialties"]:
+                if isinstance(item, dict):
+                    sk = str(item.get("skill", "")).strip()
+                    nm = str(item.get("name", "")).strip()
+                    if sk or nm:
+                        cleaned_specs.append({"skill": sk, "name": nm})
+                elif isinstance(item, str) and item.strip():
+                    cleaned_specs.append({"skill": "", "name": item.strip()})
+            current["specialties"] = cleaned_specs
+
+        if "merits_flaws" in incoming:
+            current["merits_flaws"] = str(incoming["merits_flaws"] or "").strip()
+
+        conn.execute(
+            "UPDATE characters SET traits_json = ?, updated_at = ? WHERE id = ?",
+            (json.dumps(current, ensure_ascii=False), _now_iso(), character_id),
+        )
+        _touch_chronicle(conn, existing["chronicle_id"])
+        row = conn.execute("SELECT * FROM characters WHERE id = ?", (character_id,)).fetchone()
+        conn.commit()
+        return serialize_character(row)
+
+
+def delete_character(db_path: Path | str, character_id: int) -> bool:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT chronicle_id FROM characters WHERE id = ?", (character_id,)).fetchone()
+        if not row:
+            return False
+        conn.execute("DELETE FROM characters WHERE id = ?", (character_id,))
+        _touch_chronicle(conn, row["chronicle_id"])
+        conn.commit()
+        return True
+
+
+# ---------------------------------------------------------------------------
+# Escenas
+# ---------------------------------------------------------------------------
+
+
+def create_scene(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    title = str(payload.get("title", "")).strip()
+    if not title:
+        raise ValueError("El título de la escena es obligatorio.")
+    now = _now_iso()
+    with get_connection(db_path) as conn:
+        if not conn.execute("SELECT 1 FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone():
+            raise LookupError("Crónica no encontrada.")
+        cur = conn.execute(
+            """
+            INSERT INTO scenes (
+                chronicle_id, session_number, scene_order, title, location, scene_type,
+                status, mood_sensory, objectives, complications, summary, resolution,
+                is_secret, secret_notes, character_ids_json, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                chronicle_id,
+                max(1, _to_int(payload.get("session_number"), 1)),
+                max(1, _to_int(payload.get("scene_order"), 1)),
+                title,
+                str(payload.get("location", "")).strip(),
+                str(payload.get("scene_type", "Investigación")).strip(),
+                str(payload.get("status", "Planeada")).strip(),
+                str(payload.get("mood_sensory", "")).strip(),
+                str(payload.get("objectives", "")).strip(),
+                str(payload.get("complications", "")).strip(),
+                str(payload.get("summary", "")).strip(),
+                str(payload.get("resolution", "")).strip(),
+                _to_bool(payload.get("is_secret", False)),
+                str(payload.get("secret_notes", "")).strip(),
+                _dump_json(payload.get("character_ids"), []),
+                now,
+                now,
+            ),
+        )
+        _touch_chronicle(conn, chronicle_id)
+        row = conn.execute("SELECT * FROM scenes WHERE id = ?", (cur.lastrowid,)).fetchone()
+        conn.commit()
+        return serialize_scene(row)
+
+
+def update_scene(db_path: Path | str, scene_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT * FROM scenes WHERE id = ?", (scene_id,)).fetchone()
+        if not existing:
+            return None
+        title = str(payload.get("title", existing["title"])).strip()
+        if not title:
+            raise ValueError("El título de la escena es obligatorio.")
+        now = _now_iso()
+        conn.execute(
+            """
+            UPDATE scenes
+            SET session_number = ?, scene_order = ?, title = ?, location = ?,
+                scene_type = ?, status = ?, mood_sensory = ?, objectives = ?,
+                complications = ?, summary = ?, resolution = ?, is_secret = ?,
+                secret_notes = ?, character_ids_json = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                max(1, _to_int(payload.get("session_number"), existing["session_number"])),
+                max(1, _to_int(payload.get("scene_order"), existing["scene_order"])),
+                title,
+                str(payload.get("location", existing["location"])).strip(),
+                str(payload.get("scene_type", existing["scene_type"])).strip(),
+                str(payload.get("status", existing["status"])).strip(),
+                str(payload.get("mood_sensory", existing["mood_sensory"])).strip(),
+                str(payload.get("objectives", existing["objectives"])).strip(),
+                str(payload.get("complications", existing["complications"])).strip(),
+                str(payload.get("summary", existing["summary"])).strip(),
+                str(payload.get("resolution", existing["resolution"])).strip(),
+                _to_bool(payload["is_secret"]) if "is_secret" in payload else existing["is_secret"],
+                str(payload.get("secret_notes", existing["secret_notes"])).strip(),
+                _dump_json(payload["character_ids"], []) if "character_ids" in payload else existing["character_ids_json"],
+                now,
+                scene_id,
+            ),
+        )
+        _touch_chronicle(conn, existing["chronicle_id"])
+        row = conn.execute("SELECT * FROM scenes WHERE id = ?", (scene_id,)).fetchone()
+        conn.commit()
+        return serialize_scene(row)
+
+
+def delete_scene(db_path: Path | str, scene_id: int) -> bool:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT chronicle_id FROM scenes WHERE id = ?", (scene_id,)).fetchone()
+        if not row:
+            return False
+        conn.execute("DELETE FROM scenes WHERE id = ?", (scene_id,))
+        _touch_chronicle(conn, row["chronicle_id"])
+        conn.commit()
+        return True
+
+
+# ---------------------------------------------------------------------------
+# Puntos clave / Pistas / Prestaciones
+# ---------------------------------------------------------------------------
+
+
+def create_key_point(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    title = str(payload.get("title", "")).strip()
+    if not title:
+        raise ValueError("El título del punto clave es obligatorio.")
+    scene_id = _to_int(payload.get("scene_id"), 0) or None
+    now = _now_iso()
+    with get_connection(db_path) as conn:
+        if not conn.execute("SELECT 1 FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone():
+            raise LookupError("Crónica no encontrada.")
+        cur = conn.execute(
+            """
+            INSERT INTO key_points (
+                chronicle_id, scene_id, category, title, description, visibility,
+                importance, is_secret, secret_notes, character_ids_json,
+                boon_type, boon_debtor, boon_creditor, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                chronicle_id,
+                scene_id,
+                str(payload.get("category", "Pista")).strip(),
+                title,
+                str(payload.get("description", "")).strip(),
+                str(payload.get("visibility", "Oculto")).strip(),
+                str(payload.get("importance", "Media")).strip(),
+                _to_bool(payload.get("is_secret", False)),
+                str(payload.get("secret_notes", "")).strip(),
+                _dump_json(payload.get("character_ids"), []),
+                str(payload.get("boon_type", "")).strip(),
+                str(payload.get("boon_debtor", "")).strip(),
+                str(payload.get("boon_creditor", "")).strip(),
+                now,
+                now,
+            ),
+        )
+        _touch_chronicle(conn, chronicle_id)
+        row = conn.execute("SELECT * FROM key_points WHERE id = ?", (cur.lastrowid,)).fetchone()
+        conn.commit()
+        return serialize_key_point(row)
+
+
+def update_key_point(db_path: Path | str, key_point_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT * FROM key_points WHERE id = ?", (key_point_id,)).fetchone()
+        if not existing:
+            return None
+        title = str(payload.get("title", existing["title"])).strip()
+        if not title:
+            raise ValueError("El título del punto clave es obligatorio.")
+        if "scene_id" in payload:
+            scene_id = _to_int(payload.get("scene_id"), 0) or None
+        else:
+            scene_id = existing["scene_id"]
+        now = _now_iso()
+        conn.execute(
+            """
+            UPDATE key_points
+            SET scene_id = ?, category = ?, title = ?, description = ?,
+                visibility = ?, importance = ?, is_secret = ?, secret_notes = ?,
+                character_ids_json = ?, boon_type = ?, boon_debtor = ?, boon_creditor = ?,
+                updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                scene_id,
+                str(payload.get("category", existing["category"])).strip(),
+                title,
+                str(payload.get("description", existing["description"])).strip(),
+                str(payload.get("visibility", existing["visibility"])).strip(),
+                str(payload.get("importance", existing["importance"])).strip(),
+                _to_bool(payload["is_secret"]) if "is_secret" in payload else existing["is_secret"],
+                str(payload.get("secret_notes", existing["secret_notes"])).strip(),
+                _dump_json(payload["character_ids"], []) if "character_ids" in payload else existing["character_ids_json"],
+                str(payload.get("boon_type", existing["boon_type"])).strip(),
+                str(payload.get("boon_debtor", existing["boon_debtor"])).strip(),
+                str(payload.get("boon_creditor", existing["boon_creditor"])).strip(),
+                now,
+                key_point_id,
+            ),
+        )
+        _touch_chronicle(conn, existing["chronicle_id"])
+        row = conn.execute("SELECT * FROM key_points WHERE id = ?", (key_point_id,)).fetchone()
+        conn.commit()
+        return serialize_key_point(row)
+
+
+def delete_key_point(db_path: Path | str, key_point_id: int) -> bool:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT chronicle_id FROM key_points WHERE id = ?", (key_point_id,)).fetchone()
+        if not row:
+            return False
+        conn.execute("DELETE FROM key_points WHERE id = ?", (key_point_id,))
+        _touch_chronicle(conn, row["chronicle_id"])
+        conn.commit()
+        return True
+
+
+# ---------------------------------------------------------------------------
+# Relojes de amenaza / trama
+# ---------------------------------------------------------------------------
+
+
+def create_clock(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    title = str(payload.get("title", "")).strip()
+    if not title:
+        raise ValueError("El título del reloj es obligatorio.")
+    total = max(2, min(12, _to_int(payload.get("segments_total"), 6)))
+    filled = max(0, min(total, _to_int(payload.get("segments_filled"), 0)))
+    now = _now_iso()
+    with get_connection(db_path) as conn:
+        if not conn.execute("SELECT 1 FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone():
+            raise LookupError("Crónica no encontrada.")
+        cur = conn.execute(
+            """
+            INSERT INTO clocks (
+                chronicle_id, title, description, clock_type, segments_total,
+                segments_filled, status, is_secret, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                chronicle_id,
+                title,
+                str(payload.get("description", "")).strip(),
+                str(payload.get("clock_type", "Amenaza")).strip(),
+                total,
+                filled,
+                str(payload.get("status", "Activo")).strip(),
+                _to_bool(payload.get("is_secret", False)),
+                now,
+                now,
+            ),
+        )
+        _touch_chronicle(conn, chronicle_id)
+        row = conn.execute("SELECT * FROM clocks WHERE id = ?", (cur.lastrowid,)).fetchone()
+        conn.commit()
+        return serialize_clock(row)
+
+
+def update_clock(db_path: Path | str, clock_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT * FROM clocks WHERE id = ?", (clock_id,)).fetchone()
+        if not existing:
+            return None
+        title = str(payload.get("title", existing["title"])).strip()
+        if not title:
+            raise ValueError("El título del reloj es obligatorio.")
+        total = max(2, min(12, _to_int(payload.get("segments_total"), existing["segments_total"])))
+        filled = max(0, min(total, _to_int(payload.get("segments_filled"), existing["segments_filled"])))
+        status = str(payload.get("status", existing["status"])).strip()
+        if filled >= total and "status" not in payload:
+            status = "Completado"
+        elif filled < total and existing["status"] == "Completado" and "status" not in payload:
+            status = "Activo"
+        now = _now_iso()
+        conn.execute(
+            """
+            UPDATE clocks
+            SET title = ?, description = ?, clock_type = ?, segments_total = ?,
+                segments_filled = ?, status = ?, is_secret = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                title,
+                str(payload.get("description", existing["description"])).strip(),
+                str(payload.get("clock_type", existing["clock_type"])).strip(),
+                total,
+                filled,
+                status,
+                _to_bool(payload["is_secret"]) if "is_secret" in payload else existing["is_secret"],
+                now,
+                clock_id,
+            ),
+        )
+        _touch_chronicle(conn, existing["chronicle_id"])
+        row = conn.execute("SELECT * FROM clocks WHERE id = ?", (clock_id,)).fetchone()
+        conn.commit()
+        return serialize_clock(row)
+
+
+def delete_clock(db_path: Path | str, clock_id: int) -> bool:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT chronicle_id FROM clocks WHERE id = ?", (clock_id,)).fetchone()
+        if not row:
+            return False
+        conn.execute("DELETE FROM clocks WHERE id = ?", (clock_id,))
+        _touch_chronicle(conn, row["chronicle_id"])
+        conn.commit()
+        return True
+
+
+# ---------------------------------------------------------------------------
+# Relaciones
+# ---------------------------------------------------------------------------
+
+
+def create_relationship(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    source_id = _to_int(payload.get("source_id"), 0)
+    target_id = _to_int(payload.get("target_id"), 0)
+    if not source_id or not target_id or source_id == target_id:
+        raise ValueError("Debes elegir dos personajes distintos para crear una relación.")
+    now = _now_iso()
+    with get_connection(db_path) as conn:
+        if not conn.execute("SELECT 1 FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone():
+            raise LookupError("Crónica no encontrada.")
+        src = conn.execute(
+            "SELECT 1 FROM characters WHERE id = ? AND chronicle_id = ?",
+            (source_id, chronicle_id),
+        ).fetchone()
+        tgt = conn.execute(
+            "SELECT 1 FROM characters WHERE id = ? AND chronicle_id = ?",
+            (target_id, chronicle_id),
+        ).fetchone()
+        if not src or not tgt:
+            raise ValueError("Los personajes seleccionados no pertenecen a esta crónica.")
+        cur = conn.execute(
+            """
+            INSERT INTO relationships (
+                chronicle_id, source_id, target_id, rel_type, label, strength,
+                bidirectional, is_secret, notes, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                chronicle_id,
+                source_id,
+                target_id,
+                str(payload.get("rel_type", "Aliado")).strip(),
+                str(payload.get("label", "")).strip(),
+                max(1, min(5, _to_int(payload.get("strength"), 2))),
+                _to_bool(payload.get("bidirectional", True)),
+                _to_bool(payload.get("is_secret", False)),
+                str(payload.get("notes", "")).strip(),
+                now,
+                now,
+            ),
+        )
+        _touch_chronicle(conn, chronicle_id)
+        row = conn.execute("SELECT * FROM relationships WHERE id = ?", (cur.lastrowid,)).fetchone()
+        conn.commit()
+        return serialize_relationship(row)
+
+
+def update_relationship(db_path: Path | str, relationship_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT * FROM relationships WHERE id = ?", (relationship_id,)).fetchone()
+        if not existing:
+            return None
+        source_id = _to_int(payload.get("source_id"), existing["source_id"])
+        target_id = _to_int(payload.get("target_id"), existing["target_id"])
+        if source_id == target_id:
+            raise ValueError("Los personajes de la relación deben ser distintos.")
+        now = _now_iso()
+        conn.execute(
+            """
+            UPDATE relationships
+            SET source_id = ?, target_id = ?, rel_type = ?, label = ?,
+                strength = ?, bidirectional = ?, is_secret = ?, notes = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                source_id,
+                target_id,
+                str(payload.get("rel_type", existing["rel_type"])).strip(),
+                str(payload.get("label", existing["label"])).strip(),
+                max(1, min(5, _to_int(payload.get("strength"), existing["strength"]))),
+                _to_bool(payload["bidirectional"]) if "bidirectional" in payload else existing["bidirectional"],
+                _to_bool(payload["is_secret"]) if "is_secret" in payload else existing["is_secret"],
+                str(payload.get("notes", existing["notes"])).strip(),
+                now,
+                relationship_id,
+            ),
+        )
+        _touch_chronicle(conn, existing["chronicle_id"])
+        row = conn.execute("SELECT * FROM relationships WHERE id = ?", (relationship_id,)).fetchone()
+        conn.commit()
+        return serialize_relationship(row)
+
+
+def delete_relationship(db_path: Path | str, relationship_id: int) -> bool:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT chronicle_id FROM relationships WHERE id = ?", (relationship_id,)).fetchone()
+        if not row:
+            return False
+        conn.execute("DELETE FROM relationships WHERE id = ?", (relationship_id,))
+        _touch_chronicle(conn, row["chronicle_id"])
+        conn.commit()
+        return True
+
+
+# ---------------------------------------------------------------------------
+# Tiradas de dados
+# ---------------------------------------------------------------------------
+
+
+def list_rolls(db_path: Path | str, chronicle_id: int, limit: int = 100) -> list[dict[str, Any]]:
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM dice_rolls WHERE chronicle_id = ? ORDER BY id DESC LIMIT ?",
+            (chronicle_id, max(1, min(500, limit))),
+        ).fetchall()
+        return [serialize_roll(r) for r in rows]
+
+
+def get_roll(db_path: Path | str, roll_id: int) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT * FROM dice_rolls WHERE id = ?", (roll_id,)).fetchone()
+        return serialize_roll(row) if row else None
+
+
+def save_roll(
+    db_path: Path | str,
+    chronicle_id: int,
+    result: dict[str, Any],
+    *,
+    label: str = "",
+    character_id: int | None = None,
+    character_name: str = "",
+    scene_id: int | None = None,
+    is_secret: bool = False,
+) -> dict[str, Any]:
+    now = _now_iso()
+    with get_connection(db_path) as conn:
+        if not conn.execute("SELECT 1 FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone():
+            raise LookupError("Crónica no encontrada.")
+        resolved_char_name = character_name.strip()
+        if character_id and not resolved_char_name:
+            crow = conn.execute("SELECT name FROM characters WHERE id = ?", (character_id,)).fetchone()
+            if crow:
+                resolved_char_name = crow["name"]
+        cur = conn.execute(
+            """
+            INSERT INTO dice_rolls (
+                chronicle_id, character_id, character_name, scene_id, mode, edition,
+                label, pool, hunger, difficulty, result_json, is_secret, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                chronicle_id,
+                character_id or None,
+                resolved_char_name,
+                scene_id or None,
+                str(result.get("mode", "")),
+                str(result.get("edition", "V5")),
+                label.strip(),
+                int(result.get("pool", 1)),
+                int(result.get("hunger", 0)),
+                int(result.get("difficulty", 1)),
+                json.dumps(result, ensure_ascii=False),
+                1 if is_secret else 0,
+                now,
+            ),
+        )
+        row = conn.execute("SELECT * FROM dice_rolls WHERE id = ?", (cur.lastrowid,)).fetchone()
+        conn.commit()
+        return serialize_roll(row)
+
+
+def update_roll_result(db_path: Path | str, roll_id: int, result: dict[str, Any]) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT id FROM dice_rolls WHERE id = ?", (roll_id,)).fetchone()
+        if not existing:
+            return None
+        conn.execute(
+            "UPDATE dice_rolls SET result_json = ? WHERE id = ?",
+            (json.dumps(result, ensure_ascii=False), roll_id),
+        )
+        row = conn.execute("SELECT * FROM dice_rolls WHERE id = ?", (roll_id,)).fetchone()
+        conn.commit()
+        return serialize_roll(row)
+
+
+def delete_roll(db_path: Path | str, roll_id: int) -> bool:
+    with get_connection(db_path) as conn:
+        cur = conn.execute("DELETE FROM dice_rolls WHERE id = ?", (roll_id,))
+        conn.commit()
+        return cur.rowcount > 0
+
+
+# ---------------------------------------------------------------------------
+# Exportación / Importación JSON íntegra
+# ---------------------------------------------------------------------------
+
+
+def export_chronicle(db_path: Path | str, chronicle_id: int) -> dict[str, Any] | None:
+    overview = get_overview(db_path, chronicle_id)
+    if not overview:
+        return None
+    return {
+        "format": "vtm-campaign-tracker",
+        "version": 1,
+        "exported_at": _now_iso(),
+        **overview,
+    }
+
+
+def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(bundle, dict) or "chronicle" not in bundle:
+        raise ValueError("El archivo JSON no tiene el formato esperado de crónica.")
+    ch_data = bundle["chronicle"]
+    title = str(ch_data.get("title", "")).strip()
+    if not title:
+        raise ValueError("La crónica importada no tiene título.")
+    edition = str(ch_data.get("edition", "V5")).upper()
+    if edition not in ("V5", "V20"):
+        raise ValueError("La edición de la crónica debe ser 'V5' o 'V20'.")
+
+    now = _now_iso()
+    with get_connection(db_path) as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO chronicles (title, edition, setting, synopsis, tenets, current_session, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                title,
+                edition,
+                str(ch_data.get("setting", "")).strip(),
+                str(ch_data.get("synopsis", "")).strip(),
+                str(ch_data.get("tenets", "")).strip(),
+                max(1, _to_int(ch_data.get("current_session"), 1)),
+                now,
+                now,
+            ),
+        )
+        new_cid = cur.lastrowid
+
+        char_map: dict[int, int] = {}
+        for ch in bundle.get("characters", []):
+            old_id = ch.get("id")
+            c_cur = conn.execute(
+                """
+                INSERT INTO characters (
+                    chronicle_id, role, name, alias, player_name, clan, sect, generation,
+                    predator_type, concept, sire, nature_demeanor, threat_level, status,
+                    is_secret, health_max, health_superficial, health_aggravated, health_bashing,
+                    willpower_max, willpower_superficial, willpower_aggravated, hunger,
+                    blood_potency, blood_pool, blood_pool_max, humanity, stains,
+                    disciplines_json, traits_json, ambition_desire, touchstones,
+                    quick_pool, general_difficulty, motivations, notes, secret_notes,
+                    graph_x, graph_y, created_at, updated_at
+                ) VALUES (
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                )
+                """,
+                (
+                    new_cid,
+                    ch.get("role", "npc") if ch.get("role") in ("pc", "npc", "antagonist") else "npc",
+                    str(ch.get("name", "Sin nombre")).strip() or "Sin nombre",
+                    str(ch.get("alias", "")),
+                    str(ch.get("player_name", "")),
+                    str(ch.get("clan", "")),
+                    str(ch.get("sect", "")),
+                    str(ch.get("generation", "")),
+                    str(ch.get("predator_type", "")),
+                    str(ch.get("concept", "")),
+                    str(ch.get("sire", "")),
+                    str(ch.get("nature_demeanor", "")),
+                    str(ch.get("threat_level", "Media")),
+                    str(ch.get("status", "Activo")),
+                    _to_bool(ch.get("is_secret", False)),
+                    max(1, _to_int(ch.get("health_max"), 7)),
+                    max(0, _to_int(ch.get("health_superficial"), 0)),
+                    max(0, _to_int(ch.get("health_aggravated"), 0)),
+                    max(0, _to_int(ch.get("health_bashing"), 0)),
+                    max(1, _to_int(ch.get("willpower_max"), 6)),
+                    max(0, _to_int(ch.get("willpower_superficial"), 0)),
+                    max(0, _to_int(ch.get("willpower_aggravated"), 0)),
+                    max(0, min(5, _to_int(ch.get("hunger"), 1))),
+                    max(0, min(10, _to_int(ch.get("blood_potency"), 1))),
+                    max(0, _to_int(ch.get("blood_pool"), 10)),
+                    max(0, _to_int(ch.get("blood_pool_max"), 10)),
+                    max(0, min(10, _to_int(ch.get("humanity"), 7))),
+                    max(0, min(10, _to_int(ch.get("stains"), 0))),
+                    _dump_json(ch.get("disciplines"), []),
+                    _dump_json(ch.get("traits"), {}),
+                    str(ch.get("ambition_desire", "")),
+                    str(ch.get("touchstones", "")),
+                    max(1, min(30, _to_int(ch.get("quick_pool"), 5))),
+                    max(1, min(10, _to_int(ch.get("general_difficulty"), 3))),
+                    str(ch.get("motivations", "")),
+                    str(ch.get("notes", "")),
+                    str(ch.get("secret_notes", "")),
+                    _to_float(ch.get("graph_x"), 0.0),
+                    _to_float(ch.get("graph_y"), 0.0),
+                    now,
+                    now,
+                ),
+            )
+            if old_id is not None:
+                char_map[int(old_id)] = c_cur.lastrowid
+
+        scene_map: dict[int, int] = {}
+        for sc in bundle.get("scenes", []):
+            old_sid = sc.get("id")
+            mapped_cids = [char_map[i] for i in sc.get("character_ids", []) if i in char_map]
+            s_cur = conn.execute(
+                """
+                INSERT INTO scenes (
+                    chronicle_id, session_number, scene_order, title, location, scene_type,
+                    status, mood_sensory, objectives, complications, summary, resolution,
+                    is_secret, secret_notes, character_ids_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    new_cid,
+                    max(1, _to_int(sc.get("session_number"), 1)),
+                    max(1, _to_int(sc.get("scene_order"), 1)),
+                    str(sc.get("title", "Escena")).strip() or "Escena",
+                    str(sc.get("location", "")),
+                    str(sc.get("scene_type", "Investigación")),
+                    str(sc.get("status", "Planeada")),
+                    str(sc.get("mood_sensory", "")),
+                    str(sc.get("objectives", "")),
+                    str(sc.get("complications", "")),
+                    str(sc.get("summary", "")),
+                    str(sc.get("resolution", "")),
+                    _to_bool(sc.get("is_secret", False)),
+                    str(sc.get("secret_notes", "")),
+                    json.dumps(mapped_cids, ensure_ascii=False),
+                    now,
+                    now,
+                ),
+            )
+            if old_sid is not None:
+                scene_map[int(old_sid)] = s_cur.lastrowid
+
+        for kp in bundle.get("key_points", []):
+            old_sid = kp.get("scene_id")
+            mapped_sid = scene_map.get(int(old_sid)) if old_sid is not None else None
+            mapped_cids = [char_map[i] for i in kp.get("character_ids", []) if i in char_map]
+            conn.execute(
+                """
+                INSERT INTO key_points (
+                    chronicle_id, scene_id, category, title, description, visibility,
+                    importance, is_secret, secret_notes, character_ids_json,
+                    boon_type, boon_debtor, boon_creditor, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    new_cid,
+                    mapped_sid,
+                    str(kp.get("category", "Pista")),
+                    str(kp.get("title", "Punto clave")).strip() or "Punto clave",
+                    str(kp.get("description", "")),
+                    str(kp.get("visibility", "Oculto")),
+                    str(kp.get("importance", "Media")),
+                    _to_bool(kp.get("is_secret", False)),
+                    str(kp.get("secret_notes", "")),
+                    json.dumps(mapped_cids, ensure_ascii=False),
+                    str(kp.get("boon_type", "")),
+                    str(kp.get("boon_debtor", "")),
+                    str(kp.get("boon_creditor", "")),
+                    now,
+                    now,
+                ),
+            )
+
+        for clk in bundle.get("clocks", []):
+            total = max(2, min(12, _to_int(clk.get("segments_total"), 6)))
+            filled = max(0, min(total, _to_int(clk.get("segments_filled"), 0)))
+            conn.execute(
+                """
+                INSERT INTO clocks (
+                    chronicle_id, title, description, clock_type, segments_total,
+                    segments_filled, status, is_secret, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    new_cid,
+                    str(clk.get("title", "Reloj")).strip() or "Reloj",
+                    str(clk.get("description", "")),
+                    str(clk.get("clock_type", "Amenaza")),
+                    total,
+                    filled,
+                    str(clk.get("status", "Activo")),
+                    _to_bool(clk.get("is_secret", False)),
+                    now,
+                    now,
+                ),
+            )
+
+        for rel in bundle.get("relationships", []):
+            src = char_map.get(int(rel.get("source_id", 0))) if rel.get("source_id") is not None else None
+            tgt = char_map.get(int(rel.get("target_id", 0))) if rel.get("target_id") is not None else None
+            if not src or not tgt or src == tgt:
+                continue
+            conn.execute(
+                """
+                INSERT INTO relationships (
+                    chronicle_id, source_id, target_id, rel_type, label, strength,
+                    bidirectional, is_secret, notes, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    new_cid,
+                    src,
+                    tgt,
+                    str(rel.get("rel_type", "Aliado")),
+                    str(rel.get("label", "")),
+                    max(1, min(5, _to_int(rel.get("strength"), 2))),
+                    _to_bool(rel.get("bidirectional", True)),
+                    _to_bool(rel.get("is_secret", False)),
+                    str(rel.get("notes", "")),
+                    now,
+                    now,
+                ),
+            )
+
+        for rl in bundle.get("rolls", []):
+            old_cid = rl.get("character_id")
+            old_sid = rl.get("scene_id")
+            conn.execute(
+                """
+                INSERT INTO dice_rolls (
+                    chronicle_id, character_id, character_name, scene_id, mode, edition,
+                    label, pool, hunger, difficulty, result_json, is_secret, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    new_cid,
+                    char_map.get(int(old_cid)) if old_cid is not None else None,
+                    str(rl.get("character_name", "")),
+                    scene_map.get(int(old_sid)) if old_sid is not None else None,
+                    str(rl.get("mode", "v5_pool")),
+                    str(rl.get("edition", edition)),
+                    str(rl.get("label", "")),
+                    int(rl.get("pool", 1)),
+                    int(rl.get("hunger", 0)),
+                    int(rl.get("difficulty", 1)),
+                    json.dumps(rl.get("result", {}), ensure_ascii=False),
+                    _to_bool(rl.get("is_secret", False)),
+                    str(rl.get("created_at", now)),
+                ),
+            )
+
+        row = conn.execute("SELECT * FROM chronicles WHERE id = ?", (new_cid,)).fetchone()
+        conn.commit()
+        return serialize_chronicle(row)
