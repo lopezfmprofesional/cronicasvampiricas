@@ -2072,27 +2072,36 @@ kbd {
 .tracker-row-wp {
   align-items: flex-start;
 }
+.tracker-row-wp .tracker-label {
+  padding-top: 2px;
+}
 .wp-track-col {
   display: flex;
   flex-direction: column;
+  align-items: flex-end;
   gap: 5px;
   flex: 1;
   min-width: 0;
 }
+.wp-track-col > .tracker-boxes {
+  justify-content: flex-end;
+}
 .wp-perm-strip {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
   flex-wrap: wrap;
 }
 .wp-perm-strip .tracker-boxes {
-  gap: 3px;
-  flex-wrap: nowrap;
+  gap: 4px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 .wp-perm-strip .tbox {
-  width: 18px;
-  height: 18px;
-  font-size: 0.56rem;
+  width: 20px;
+  height: 20px;
+  font-size: 0.62rem;
 }
 .wp-perm-label {
   font-size: 0.72rem;
@@ -2104,7 +2113,7 @@ kbd {
   background: linear-gradient(135deg, #2e2445 0%, #1b1629 100%);
   border-color: var(--gold);
   color: var(--gold-bright, #fde68a);
-  font-size: 0.56rem;
+  font-size: 0.62rem;
 }
 
 .adv-list {
