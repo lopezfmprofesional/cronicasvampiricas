@@ -85,6 +85,69 @@ export const KP_CATEGORIES = [
 export const KP_VISIBILITY = ["Oculto", "Sospechado", "Revelado"];
 export const KP_IMPORTANCE = ["Baja", "Media", "Alta", "Crítica"];
 export const BOON_TYPES = ["Trivial", "Menor", "Mayor", "de Vida"];
+export const BOON_STATUSES = ["Pendiente", "Saldada", "En disputa", "Anulada"];
+export const PIN_TYPES = ["Dominio", "Refugio", "Elíseo", "Escena", "Peligro", "Caza", "Otro"];
+
+export function parseTimeToMinutes(hhmm) {
+  const m = String(hhmm || "22:00").match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return 22 * 60;
+  return (Number(m[1]) % 24) * 60 + (Number(m[2]) % 60);
+}
+
+export function formatMinutesToTime(totalMin) {
+  const norm = ((Math.round(totalMin) % 1440) + 1440) % 1440;
+  const hh = String(Math.floor(norm / 60)).padStart(2, "0");
+  const mm = String(norm % 60).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+export function minutesUntilDawn(nightTime, dawnTime) {
+  const cur = parseTimeToMinutes(nightTime);
+  const dawn = parseTimeToMinutes(dawnTime || "06:00");
+  // Calcula distancia hacia delante en el reloj de 24 h
+  let diff = dawn - cur;
+  if (diff < -180) diff += 1440;
+  return diff;
+}
+
+export function calculateXpCost(edition, itemType, currentLevel, targetLevel) {
+  const from = Math.max(0, Number(currentLevel) || 0);
+  const to = Math.max(from + 1, Number(targetLevel) || (from + 1));
+  let total = 0;
+
+  for (let lvl = from + 1; lvl <= to; lvl++) {
+    const prev = lvl - 1;
+    if (edition === "V5") {
+      switch (itemType) {
+        case "attribute": total += lvl * 5; break;
+        case "skill": total += lvl * 3; break;
+        case "specialty": total += 3; break;
+        case "disc_clan": total += lvl * 5; break;
+        case "disc_out": total += lvl * 7; break;
+        case "disc_caitiff": total += lvl * 6; break;
+        case "blood_potency": total += lvl * 10; break;
+        case "ritual": total += lvl * 3; break;
+        case "advantage": total += 3; break;
+        default: total += lvl * 3; break;
+      }
+    } else {
+      // V20 y VDA20: tabla clásica
+      switch (itemType) {
+        case "attribute": total += prev === 0 ? 4 : prev * 4; break;
+        case "skill": total += prev === 0 ? 3 : prev * 2; break;
+        case "specialty": total += 3; break;
+        case "disc_clan": total += prev === 0 ? 10 : prev * 5; break;
+        case "disc_out": total += prev === 0 ? 10 : prev * 7; break;
+        case "disc_caitiff": total += prev === 0 ? 10 : prev * 6; break;
+        case "willpower": total += prev; break;
+        case "humanity": total += prev * 2; break;
+        case "virtue": total += prev * 2; break;
+        default: total += prev * 2; break;
+      }
+    }
+  }
+  return total;
+}
 
 export const CLOCK_TYPES = ["Amenaza", "Intriga", "Proyecto", "Cronómetro"];
 
@@ -330,9 +393,14 @@ export function normalizeTraits(rawTraits, edition = "V5") {
   let specialties = [];
   let merits_flaws = "";
   let road_name = edition === "VDA20" ? "Camino de la Humanidad" : "";
+  let gear = [];
+  let retainers = [];
+  let xp_total = 0;
+  let xp_spent = 0;
+  let xp_log = [];
 
   // Retrocompatibilidad con formato plano antiguo { "Fuerza": 2, ... }
-  const isStructured = ("attributes" in src) || ("skills" in src) || ("virtues" in src) || ("specialties" in src) || ("merits_flaws" in src) || ("road_name" in src);
+  const isStructured = ("attributes" in src) || ("skills" in src) || ("virtues" in src) || ("specialties" in src) || ("merits_flaws" in src) || ("road_name" in src) || ("gear" in src) || ("retainers" in src) || ("xp_total" in src);
   if (isStructured) {
     attributes = { ...(src.attributes || {}) };
     skills = { ...(src.skills || {}) };
@@ -340,6 +408,11 @@ export function normalizeTraits(rawTraits, edition = "V5") {
     specialties = Array.isArray(src.specialties) ? src.specialties.map((s) => ({ skill: s.skill || "", name: s.name || "" })) : [];
     merits_flaws = String(src.merits_flaws || "");
     if (src.road_name) road_name = String(src.road_name);
+    gear = Array.isArray(src.gear) ? src.gear.map((g) => ({ ...g })) : [];
+    retainers = Array.isArray(src.retainers) ? src.retainers.map((r) => ({ ...r })) : [];
+    xp_total = Number(src.xp_total) || 0;
+    xp_spent = Number(src.xp_spent) || 0;
+    xp_log = Array.isArray(src.xp_log) ? src.xp_log.map((x) => ({ ...x })) : [];
   } else {
     for (const [k, v] of Object.entries(src)) {
       if (typeof v === "number") attributes[k] = v;
@@ -365,7 +438,7 @@ export function normalizeTraits(rawTraits, edition = "V5") {
     }
   }
 
-  return { attributes, skills, virtues, specialties, merits_flaws, road_name };
+  return { attributes, skills, virtues, specialties, merits_flaws, road_name, gear, retainers, xp_total, xp_spent, xp_log };
 }
 
 export function getTraitValue(character, traitName, edition = "V5") {

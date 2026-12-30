@@ -21,7 +21,7 @@ import {
   readImageAsDataUrl,
 } from "../utils.js";
 import { openCharacterSheetModal } from "./sheet.js";
-import { openQuickNpcModal } from "../npc_templates.js";
+import { openQuickNpcModal, saveCharacterAsTemplate } from "../npc_templates.js";
 
 const filters = {
   pc: { search: "", clan: "", status: "" },
@@ -161,6 +161,13 @@ export function renderCharactersView(container, ctx, mode = "pc") {
     });
   });
 
+  container.querySelectorAll("[data-tpl-char]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const ch = ctx.state.overview.characters.find((c) => c.id === Number(btn.dataset.tplChar));
+      if (ch) saveCharacterAsTemplate(ctx, ch);
+    });
+  });
+
   container.querySelectorAll("[data-edit-char]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const ch = ctx.state.overview.characters.find((c) => c.id === Number(btn.dataset.editChar));
@@ -240,6 +247,7 @@ function renderCharCard(ch, edition, hideSecrets) {
         <div class="card-actions">
           <button class="btn btn-xs btn-gold" data-sheet-char="${ch.id}" title="Abrir hoja completa de atributos y habilidades">📋 Hoja</button>
           <button class="btn btn-xs btn-crimson" data-roll-char="${ch.id}" title="Abrir lanzador de dados con este personaje">⚄</button>
+          <button class="icon-btn" data-tpl-char="${ch.id}" title="Guardar como plantilla reutilizable">★</button>
           <button class="icon-btn" data-edit-char="${ch.id}" title="Editar">✎</button>
           <button class="icon-btn" data-del-char="${ch.id}" title="Eliminar">🗑</button>
         </div>

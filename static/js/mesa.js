@@ -11,6 +11,7 @@ import {
   formatTimeShort,
   RELATION_COLORS,
   roleLabel,
+  minutesUntilDawn,
 } from "./utils.js";
 
 let activeChronicleId = null;
@@ -67,7 +68,7 @@ function renderPublicGraph(characters, relationships) {
 }
 
 function renderTable(data) {
-  const { chronicle, characters, scenes, key_points, clocks, relationships, rolls, domains } = data;
+  const { chronicle, characters, scenes, key_points, clocks, relationships, rolls, domains, map_pins } = data;
   const ed = chronicle.edition || "V5";
 
   document.getElementById("mesa-title").textContent = chronicle.title;
@@ -75,6 +76,14 @@ function renderTable(data) {
   const badge = document.getElementById("mesa-edition");
   badge.textContent = editionLabel(ed);
   badge.className = `edition-badge ${editionBadgeClass(ed)}`;
+
+  const nc = document.getElementById("mesa-night-clock");
+  if (nc) {
+    const left = minutesUntilDawn(chronicle.night_time || "22:00", chronicle.dawn_time || "06:00");
+    const warn = left >= 0 && left <= 60;
+    nc.textContent = `☽ Noche ${chronicle.night_count || 1} · ${chronicle.night_time || "22:00"}${warn ? ` · ☀ ${left}m` : left < 0 ? " · ¡ALBA!" : ""}`;
+    nc.classList.toggle("dawn-warning", warn || left < 0);
+  }
 
   const pcs = characters.filter((c) => c.role === "pc");
   const activeScene = scenes.find((s) => s.status === "En curso") || scenes.find((s) => s.status === "Planeada") || null;
@@ -167,6 +176,21 @@ function renderTable(data) {
       ${renderPublicGraph(characters, relationships)}
     </section>
 
+    ${chronicle.map_image_url ? `
+      <section class="card card-gold mesa-span-2">
+        <h2 style="margin-bottom:10px">Mapa de la ciudad / feudo</h2>
+        <div class="chronicle-map-wrap">
+          <div class="map-stage">
+            <img src="${escapeHtml(chronicle.map_image_url)}" alt="Mapa público" class="chronicle-map-img" />
+            ${(map_pins || []).map((p) => `
+              <div class="map-pin" style="left:${p.x_pct}%;top:${p.y_pct}%;--pin-color:${escapeHtml(p.color || "#e11d48")}" title="${escapeHtml(p.label)}${p.notes ? `: ${escapeHtml(p.notes)}` : ""}">
+                <span class="map-pin-dot"></span>
+                <span class="map-pin-label">${escapeHtml(p.label)}</span>
+              </div>`).join("")}
+          </div>
+        </div>
+      </section>` : ""}
+
     <section class="card">
       <h2 style="margin-bottom:10px">Pistas y puntos conocidos</h2>
       <div style="display:flex;flex-direction:column;gap:8px">${kpsHtml}</div>
@@ -190,6 +214,9 @@ async function refresh() {
 }
 
 async function init() {
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }
   const res = await api.getPublicChronicles();
   const list = res.chronicles || [];
   const sel = document.getElementById("mesa-chronicle-select");

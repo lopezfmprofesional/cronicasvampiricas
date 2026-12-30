@@ -4,10 +4,13 @@ import { getEdition, getDomains, getCharacters } from "../state.js";
 import {
   DOMAIN_TYPES,
   MASQUERADE_STATUSES,
+  PIN_TYPES,
   escapeHtml,
   readImageAsDataUrl,
 } from "../utils.js";
 import { openCharacterSheetModal } from "./sheet.js";
+
+let placingPin = false;
 
 function masqBadgeClass(status) {
   if (status === "Segura") return "badge-emerald";
@@ -81,10 +84,27 @@ export function renderDomainsView(container, ctx) {
       <section class="card card-gold" style="margin-bottom:18px;padding:12px">
         <div class="card-header" style="margin-bottom:8px">
           <h3>Mapa de ${escapeHtml(chronicle.title)}</h3>
-          <span class="muted" style="font-size:0.76rem">Clic en la imagen para ampliar</span>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <button class="btn btn-xs ${placingPin ? "btn-crimson" : "btn-gold"}" id="btn-toggle-pin">
+              ${placingPin ? "✕ Cancelar pin (haz clic en el mapa)" : "📍 Colocar pin"}
+            </button>
+            <button class="btn btn-xs btn-ghost" id="btn-zoom-map">⤢ Ampliar</button>
+          </div>
         </div>
         <div class="chronicle-map-wrap">
-          <img src="${escapeHtml(chronicle.map_image_url)}" alt="Mapa de la crónica" id="chronicle-map-img" class="chronicle-map-img" />
+          <div class="map-stage ${placingPin ? "placing" : ""}" id="map-stage">
+            <img src="${escapeHtml(chronicle.map_image_url)}" alt="Mapa de la crónica" id="chronicle-map-img" class="chronicle-map-img" />
+            ${(ctx.state.overview.map_pins || [])
+              .filter((p) => !ctx.state.hideSecrets || !p.is_secret)
+              .map((p) => `
+                <button type="button" class="map-pin ${p.is_secret ? "secret" : ""}"
+                        data-pin-id="${p.id}"
+                        style="left:${p.x_pct}%;top:${p.y_pct}%;--pin-color:${escapeHtml(p.color || "#e11d48")}"
+                        title="${escapeHtml(p.label)} (${escapeHtml(p.pin_type)})">
+                  <span class="map-pin-dot"></span>
+                  <span class="map-pin-label">${escapeHtml(p.label)}</span>
+                </button>`).join("")}
+          </div>
         </div>
       </section>` : ""}
 
@@ -122,7 +142,31 @@ export function renderDomainsView(container, ctx) {
     }
   });
 
-  container.querySelector("#chronicle-map-img")?.addEventListener("click", () => {
+  container.querySelector("#btn-toggle-pin")?.addEventListener("click", () => {
+    placingPin = !placingPin;
+    renderDomainsView(container, ctx);
+  });
+
+  container.querySelector("#map-stage")?.addEventListener("click", (ev) => {
+    if (ev.target.closest("[data-pin-id]")) return;
+    if (!placingPin) return;
+    const img = container.querySelector("#chronicle-map-img");
+    const rect = img.getBoundingClientRect();
+    const xPct = Math.round(Math.max(0, Math.min(100, ((ev.clientX - rect.left) / rect.width) * 100)) * 10) / 10;
+    const yPct = Math.round(Math.max(0, Math.min(100, ((ev.clientY - rect.top) / rect.height) * 100)) * 10) / 10;
+    placingPin = false;
+    openPinModal(ctx, null, xPct, yPct, () => renderDomainsView(container, ctx));
+  });
+
+  container.querySelectorAll("[data-pin-id]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const pin = (ctx.state.overview.map_pins || []).find((p) => p.id === Number(btn.dataset.pinId));
+      if (pin) openPinModal(ctx, pin, pin.x_pct, pin.y_pct, () => renderDomainsView(container, ctx));
+    });
+  });
+
+  container.querySelector("#btn-zoom-map")?.addEventListener("click", () => {
     ctx.openModal(`Mapa — ${chronicle.title}`, `
       <div style="text-align:center">
         <img src="${escapeHtml(chronicle.map_image_url)}" alt="Mapa ampliado" style="max-width:100%;max-height:74vh;border-radius:8px;border:1px solid var(--border-strong)" />
@@ -259,6 +303,114 @@ function openDomainModal(ctx, existing = null) {
           ctx.closeModal();
           await ctx.reloadOverview();
           ctx.renderActiveView();
+        } catch (err) {
+          ctx.showToast(err.message, "error");
+        }
+      });
+    },
+  });
+}
+
+function openPinModal(ctx, existing, xPct, yPct, onDone) {
+  const isEdit = Boolean(existing);
+  const p = existing || {
+    label: "",
+    pin_type: "Dominio",
+    color: "#e11d48",
+    link_kind: "",
+    link_id: "",
+    notes: "",
+    is_secret: false,
+    x_pct: xPct,
+    y_pct: yPct,
+  };
+  const chars = getCharacters({ includeHidden: true });
+
+  ctx.openModal(isEdit ? `Pin: ${p.label}` : "Nuevo pin en el mapa", `
+    <form id="pin-form" class="form-grid">
+      <div class="field form-full">
+        <label>Etiqueta *</label>
+        <input id="pn-label" required value="${escapeHtml(p.label)}" placeholder="Ej: Elíseo del Palace, Refugio de Clara..." />
+      </div>
+      <div class="field">
+        <label>Tipo</label>
+        <select id="pn-type">
+          ${PIN_TYPES.map((t) => `<option value="${t}" ${p.pin_type === t ? "selected" : ""}>${t}</option>`).join("")}
+        </select>
+      </div>
+      <div class="field">
+        <label>Color</label>
+        <select id="pn-color">
+          <option value="#e11d48" ${p.color === "#e11d48" ? "selected" : ""}>Carmesí (peligro / clave)</option>
+          <option value="#c8a055" ${p.color === "#c8a055" ? "selected" : ""}>Dorado (Elíseo / PJ)</option>
+          <option value="#34d399" ${p.color === "#34d399" ? "selected" : ""}>Esmeralda (seguro / refugio)</option>
+          <option value="#a78bfa" ${p.color === "#a78bfa" ? "selected" : ""}>Violeta (intriga / místico)</option>
+          <option value="#38bdf8" ${p.color === "#38bdf8" ? "selected" : ""}>Azul (caza / información)</option>
+        </select>
+      </div>
+      <div class="field form-full">
+        <label>Enlazar con personaje (opcional)</label>
+        <select id="pn-char">
+          <option value="">— Ninguno —</option>
+          ${chars.map((c) => `<option value="${c.id}" ${p.link_kind === "character" && Number(p.link_id) === c.id ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}
+        </select>
+      </div>
+      <div class="field form-full">
+        <label>Notas</label>
+        <textarea id="pn-notes" rows="2">${escapeHtml(p.notes)}</textarea>
+      </div>
+      <div class="field form-full">
+        <label class="checkbox-row">
+          <input type="checkbox" id="pn-secret" ${p.is_secret ? "checked" : ""} />
+          <span>Oculto en Modo Pantalla y en /mesa</span>
+        </label>
+      </div>
+      <div class="form-footer form-full" style="justify-content:space-between">
+        <div>
+          ${isEdit ? `<button type="button" class="btn btn-danger" id="pn-del">Eliminar pin</button>` : ""}
+          ${isEdit && p.link_kind === "character" && p.link_id ? `<button type="button" class="btn btn-gold" id="pn-open-char">📋 Abrir ficha</button>` : ""}
+        </div>
+        <div style="display:flex;gap:8px">
+          <button type="button" class="btn" id="pn-cancel">Cancelar</button>
+          <button type="submit" class="btn btn-crimson">${isEdit ? "Guardar" : "Colocar pin"}</button>
+        </div>
+      </div>
+    </form>`, {
+    onMount: (root) => {
+      root.querySelector("#pn-cancel").addEventListener("click", ctx.closeModal);
+      root.querySelector("#pn-open-char")?.addEventListener("click", () => openCharacterSheetModal(ctx, Number(p.link_id)));
+      root.querySelector("#pn-del")?.addEventListener("click", async () => {
+        if (!confirm(`¿Eliminar el pin “${p.label}”?`)) return;
+        try {
+          await ctx.api.deleteMapPin(p.id);
+          ctx.closeModal();
+          await ctx.reloadOverview();
+          onDone();
+        } catch (err) {
+          ctx.showToast(err.message, "error");
+        }
+      });
+      root.querySelector("#pin-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const cid = root.querySelector("#pn-char").value;
+        const payload = {
+          label: root.querySelector("#pn-label").value.trim(),
+          pin_type: root.querySelector("#pn-type").value,
+          color: root.querySelector("#pn-color").value,
+          link_kind: cid ? "character" : "",
+          link_id: cid ? Number(cid) : null,
+          notes: root.querySelector("#pn-notes").value.trim(),
+          is_secret: root.querySelector("#pn-secret").checked,
+          x_pct: p.x_pct,
+          y_pct: p.y_pct,
+        };
+        try {
+          if (isEdit) await ctx.api.updateMapPin(p.id, payload);
+          else await ctx.api.createMapPin(ctx.state.activeChronicleId, payload);
+          ctx.closeModal();
+          await ctx.reloadOverview();
+          onDone();
+          ctx.showToast("Pin guardado en el mapa.", "success");
         } catch (err) {
           ctx.showToast(err.message, "error");
         }

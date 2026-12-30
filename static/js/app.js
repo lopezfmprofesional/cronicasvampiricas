@@ -2,7 +2,8 @@
 
 import { api } from "./api.js";
 import { state, getEdition, getCharacters, getScenes, getKeyPoints } from "./state.js";
-import { escapeHtml, editionLabel, editionBadgeClass } from "./utils.js";
+import { escapeHtml, editionLabel, editionBadgeClass, parseTimeToMinutes, formatMinutesToTime, minutesUntilDawn } from "./utils.js";
+import { openGeneratorModal } from "./generators.js";
 import { renderDashboard } from "./views/dashboard.js";
 import { renderCharactersView } from "./views/characters.js";
 import { renderScenesView } from "./views/scenes.js";
@@ -168,6 +169,123 @@ function updateBadges() {
   set("badge-scenes", scenes);
   set("badge-kp", kps);
   set("badge-sessions", (state.overview?.sessions || []).filter((s) => !state.hideSecrets || !s.is_secret).length);
+  renderNightClockPill();
+}
+
+function renderNightClockPill() {
+  const pill = document.getElementById("btn-night-clock");
+  const txt = document.getElementById("night-clock-text");
+  const ch = state.overview?.chronicle;
+  if (!pill || !txt || !ch) return;
+  const nCount = ch.night_count || 1;
+  const nTime = ch.night_time || "22:00";
+  const dTime = ch.dawn_time || "06:00";
+  const left = minutesUntilDawn(nTime, dTime);
+  const warn = left >= 0 && left <= 60;
+  const past = left < 0;
+  txt.textContent = `Noche ${nCount} · ${nTime}${warn ? ` · ☀ ${left}m` : past ? " · ¡ALBA!" : ""}`;
+  pill.classList.toggle("dawn-warning", warn || past);
+}
+
+function openNightClockModal() {
+  const ch = state.overview?.chronicle;
+  if (!ch) return;
+  const edition = getEdition();
+
+  const saveClock = async (patch) => {
+    try {
+      const updated = await api.patchChronicleClock(ch.id, patch);
+      state.overview.chronicle = { ...state.overview.chronicle, ...updated };
+      renderNightClockPill();
+      return updated;
+    } catch (err) {
+      showToast(err.message, "error");
+      return null;
+    }
+  };
+
+  const renderBody = (root) => {
+    const cur = state.overview.chronicle;
+    const left = minutesUntilDawn(cur.night_time || "22:00", cur.dawn_time || "06:00");
+    const statusText = left < 0
+      ? "⚠ ¡Ha amanecido! Busca refugio de inmediato."
+      : left <= 60
+        ? `⚠ Faltan ${left} min para el alba (${cur.dawn_time}).`
+        : `Faltan ${Math.floor(left / 60)}h ${left % 60}m para el alba (${cur.dawn_time}).`;
+
+    root.innerHTML = `
+      <div class="outcome-banner ${left <= 60 ? "bestial_failure" : "success"}" style="text-align:center;margin-bottom:14px">
+        <div class="mono" style="font-size:1.65rem;font-weight:700">Noche ${cur.night_count || 1} — ${escapeHtml(cur.night_time || "22:00")}</div>
+        <div style="font-size:0.84rem;margin-top:3px">${escapeHtml(statusText)}</div>
+      </div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-bottom:16px">
+        <button type="button" class="btn btn-sm" data-add-min="15">+15 min</button>
+        <button type="button" class="btn btn-sm" data-add-min="30">+30 min</button>
+        <button type="button" class="btn btn-sm btn-gold" data-add-min="60">+1 hora</button>
+        <button type="button" class="btn btn-sm btn-gold" data-add-min="120">+2 horas</button>
+        <button type="button" class="btn btn-sm btn-crimson" id="nc-next-night">☽ Siguiente noche (21:00)</button>
+      </div>
+
+      <form id="nc-form" class="form-grid" style="grid-template-columns:repeat(3,1fr)">
+        <div class="field">
+          <label>Noche #</label>
+          <input id="nc-count" type="number" min="1" value="${cur.night_count || 1}" />
+        </div>
+        <div class="field">
+          <label>Hora actual</label>
+          <input id="nc-time" type="time" value="${escapeHtml(cur.night_time || "22:00")}" />
+        </div>
+        <div class="field">
+          <label>Hora del alba</label>
+          <input id="nc-dawn" type="time" value="${escapeHtml(cur.dawn_time || "06:00")}" />
+        </div>
+        <div class="form-footer form-full" style="justify-content:space-between">
+          <button type="button" class="btn btn-sm btn-ghost" id="nc-wakeup-roll">
+            ${edition === "V5" ? "⚄ Despertar (Enardecimiento)" : "ℹ Despertar (−1 Sangre)"}
+          </button>
+          <button type="submit" class="btn btn-sm btn-crimson">Guardar hora</button>
+        </div>
+      </form>`;
+
+    root.querySelectorAll("[data-add-min]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const mins = Number(btn.dataset.addMin);
+        const curMin = parseTimeToMinutes(cur.night_time || "22:00");
+        const nextTime = formatMinutesToTime(curMin + mins);
+        await saveClock({ night_time: nextTime });
+        renderBody(root);
+      });
+    });
+
+    root.querySelector("#nc-next-night").addEventListener("click", async () => {
+      await saveClock({ night_count: (cur.night_count || 1) + 1, night_time: "21:00" });
+      showToast("Comienza una nueva noche.", "success");
+      renderBody(root);
+    });
+
+    root.querySelector("#nc-wakeup-roll").addEventListener("click", () => {
+      closeModal();
+      if (edition === "V5") {
+        openDiceDrawer({ mode: "v5_rouse", label: "Despertar nocturno" });
+      } else {
+        showToast("Recuerda restar 1 punto de Sangre a cada vampiro al despertar.", "info");
+      }
+    });
+
+    root.querySelector("#nc-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      await saveClock({
+        night_count: Number(root.querySelector("#nc-count").value) || 1,
+        night_time: root.querySelector("#nc-time").value || "22:00",
+        dawn_time: root.querySelector("#nc-dawn").value || "06:00",
+      });
+      showToast("Reloj de la noche actualizado.", "success");
+      renderBody(root);
+    });
+  };
+
+  openModal("Cronómetro de la Noche y Alba", "", { onMount: renderBody });
 }
 
 export function renderActiveView() {
@@ -580,6 +698,9 @@ function bindGlobalEvents() {
     if (state.diceDrawerOpen) refreshDiceDrawer();
   });
 
+  document.getElementById("btn-night-clock").addEventListener("click", openNightClockModal);
+  document.getElementById("btn-open-generator").addEventListener("click", () => openGeneratorModal(ctx));
+
   document.getElementById("btn-open-mesa").addEventListener("click", () => {
     const cid = state.activeChronicleId;
     window.open(cid ? `/mesa?chronicle=${cid}` : "/mesa", "_blank");
@@ -627,6 +748,8 @@ function bindGlobalEvents() {
       navigate("reference");
     } else if (key === "c") {
       navigate("combat");
+    } else if (key === "g") {
+      openGeneratorModal(ctx);
     } else if (key === "s") {
       document.getElementById("btn-hide-secrets").click();
     } else if (e.key === "?") {
@@ -634,6 +757,7 @@ function bindGlobalEvents() {
         <div class="shortcuts-grid">
           <div><kbd>Ctrl</kbd> + <kbd>K</kbd></div><div>Buscar PJ, PNJ, escena o pista</div>
           <div><kbd>D</kbd></div><div>Abrir / cerrar cajón de dados</div>
+          <div><kbd>G</kbd></div><div>Abrir Generador de improvisación</div>
           <div><kbd>R</kbd></div><div>Abrir Referencia, Disciplinas y Rituales</div>
           <div><kbd>C</kbd></div><div>Ir a Combate y Turnos</div>
           <div><kbd>S</kbd></div><div>Activar / desactivar Modo Pantalla (ocultar secretos)</div>
@@ -661,6 +785,9 @@ function bindGlobalEvents() {
 
 async function init() {
   bindGlobalEvents();
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }
   try {
     await loadChronicles();
   } catch (err) {

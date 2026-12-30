@@ -46,7 +46,14 @@ Al arrancar por primera vez se crea una crónica de ejemplo en español (*«Madr
 - **Retratos locales y navegación cruzada:** sube retratos de personajes (guardados en `data/uploads/`, ignorados por Git), visibles también en los nodos del Mapa de Relaciones y en `/mesa`. Pulsa etiquetas de personajes en Escenas, Puntos Clave o Dominios para abrir su Hoja Completa.
 - **Vista de Mesa para jugadores (`/mesa`):** pantalla pública de solo lectura (sin secretos) con refresco automático cada 3 s. Ideal para una TV/proyector o en red local (`python3 app.py --host 0.0.0.0`).
 - **Backups automáticos de SQLite:** cada vez que arranca el servidor se guarda una copia rotativa (últimas 5) en `data/backups/`.
-- **Atajos de teclado:** `Ctrl+K` (buscar), `D` (dados), `R` (reglas/referencia), `C` (combate), `S` (Modo Pantalla / ocultar secretos) y `?` (ayuda).
+- **Cronómetro de la Noche / Alba:** píldora en la barra superior (y en `/mesa`) con avances `+15 min`, `+30 min`, `+1 h`, `+2 h`, *Siguiente noche* y alerta parpadeante cuando falta ≤ 1 h para el alba.
+- **Generador de improvisación (`🎲 Improvisar` / tecla `G`):** nombres + rasgos, presas con resonancia, complicaciones de caza, rumores del Elíseo/Corte y ganchos nocturnos, guardables como Puntos Clave en un clic.
+- **Libro de Prestaciones (Boons):** tabla filtrable por tipo (*Trivial, Menor, Mayor, de Vida*), deudor/acreedor y estado (*Pendiente, Saldada, En disputa, Anulada*).
+- **Equipo, Refugios/Ghouls y Calculadora de PX:** dentro de la Hoja Completa de cada personaje, con registro de gastos y costes oficiales de V5, V20 y VDA20.
+- **Pines interactivos sobre el mapa:** coloca chinchetas con coordenadas sobre el mapa local de *Dominios*, enlázalas a personajes y compártelas (o mantenlas secretas) en `/mesa`.
+- **Plantillas propias de PNJ:** botón **★ Plantilla** para guardar cualquier ficha y reutilizarla entre crónicas dentro de *Masillas / PNJ rápido*.
+- **Soporte PWA y móvil/tablet:** incluye `manifest.json`, `icon.svg` y Service Worker (`sw.js`) instalable desde el navegador.
+- **Atajos de teclado:** `Ctrl+K` (buscar), `D` (dados), `G` (improvisar), `R` (reglas/referencia), `C` (combate), `S` (Modo Pantalla / ocultar secretos) y `?` (ayuda).
 - **Antagonistas y PNJs:** filtros por rol, secta, nivel de amenaza y estado; reserva rápida de dados, dificultad general (V5), motivaciones y secretos.
 - **Escenas y Sesiones:** organizadas por sesión, con ambiente sensorial, objetivos, complicaciones, resumen, resolución y etiquetas de personajes implicados.
 - **Puntos Clave, Pistas y Relojes:** categorización (Pista, Secreto, Ruptura de Mascarada, Prestación, Profecía, Objeto), control de visibilidad (`Oculto`, `Sospechado`, `Revelado`) y **relojes circulares clicables**.

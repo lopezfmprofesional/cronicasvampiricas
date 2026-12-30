@@ -102,4 +102,24 @@ export const api = {
   // Vista pública (/mesa)
   getPublicChronicles: () => request("/api/public/chronicles"),
   getPublicTable: (cid) => request(`/api/public/chronicles/${cid}/table`),
+
+  // Cronómetro de la Noche / Alba
+  patchChronicleClock: (cid, payload) =>
+    request(`/api/chronicles/${cid}/clock`, { method: "PATCH", body: payload }),
+
+  // Pines interactivos del mapa
+  createMapPin: (cid, payload) =>
+    request(`/api/chronicles/${cid}/pins`, { method: "POST", body: payload }),
+  updateMapPin: (id, payload) =>
+    request(`/api/pins/${id}`, { method: "PUT", body: payload }),
+  deleteMapPin: (id) =>
+    request(`/api/pins/${id}`, { method: "DELETE" }),
+
+  // Plantillas propias de PNJ (globales)
+  listTemplates: (edition = "") =>
+    request(edition ? `/api/templates?edition=${encodeURIComponent(edition)}` : "/api/templates"),
+  createTemplate: (payload) =>
+    request("/api/templates", { method: "POST", body: payload }),
+  deleteTemplate: (id) =>
+    request(`/api/templates/${id}`, { method: "DELETE" }),
 };

@@ -30,6 +30,7 @@ EXPLICIT_MIME_TYPES = {
     ".webp": "image/webp",
     ".ico": "image/x-icon",
     ".woff2": "font/woff2",
+    ".webmanifest": "application/manifest+json; charset=utf-8",
 }
 
 
@@ -262,6 +263,12 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"rolls": db.list_rolls(self.db_path, int(m.group(1)), limit=limit)})
                 return
 
+            if path == "/api/templates":
+                qs = parse_qs(parsed.query)
+                edition = qs.get("edition", [None])[0]
+                self._send_json({"templates": db.list_custom_templates(self.db_path, edition=edition)})
+                return
+
             self._send_error_json("Endpoint no encontrado.", HTTPStatus.NOT_FOUND)
         except Exception as exc:  # pragma: no cover - defensa general
             self._send_error_json(f"Error interno: {exc}", HTTPStatus.INTERNAL_SERVER_ERROR)
@@ -342,6 +349,17 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                     apply_wounds=bool(body.get("apply_wounds", True)),
                 )
                 self._send_json({"combat_entries": entries})
+                return
+
+            m = re.fullmatch(r"/api/chronicles/(\d+)/pins", path)
+            if m:
+                created = db.create_map_pin(self.db_path, int(m.group(1)), body)
+                self._send_json(created, HTTPStatus.CREATED)
+                return
+
+            if path == "/api/templates":
+                created = db.create_custom_template(self.db_path, body)
+                self._send_json(created, HTTPStatus.CREATED)
                 return
 
             m = re.fullmatch(r"/api/chronicles/(\d+)/rolls", path)
@@ -454,6 +472,7 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 (r"/api/sessions/(\d+)", db.update_session, "Sesión"),
                 (r"/api/domains/(\d+)", db.update_domain, "Dominio"),
                 (r"/api/combat/(\d+)", db.update_combat_entry, "Combatiente"),
+                (r"/api/pins/(\d+)", db.update_map_pin, "Pin de mapa"),
             ]
             for pattern, fn, label in routes:
                 m = re.fullmatch(pattern, path)
@@ -518,6 +537,15 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(updated)
                 return
 
+            m = re.fullmatch(r"/api/chronicles/(\d+)/clock", path)
+            if m:
+                updated = db.patch_chronicle_clock(self.db_path, int(m.group(1)), body)
+                if not updated:
+                    self._send_error_json("Crónica no encontrada.", HTTPStatus.NOT_FOUND)
+                    return
+                self._send_json(updated)
+                return
+
             self._send_error_json("Endpoint no encontrado.", HTTPStatus.NOT_FOUND)
         except ValueError as exc:
             self._send_error_json(str(exc), HTTPStatus.BAD_REQUEST)
@@ -544,6 +572,8 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 (r"/api/sessions/(\d+)", db.delete_session, "Sesión"),
                 (r"/api/domains/(\d+)", db.delete_domain, "Dominio"),
                 (r"/api/combat/(\d+)", db.delete_combat_entry, "Combatiente"),
+                (r"/api/pins/(\d+)", db.delete_map_pin, "Pin de mapa"),
+                (r"/api/templates/(\d+)", db.delete_custom_template, "Plantilla"),
             ]
             for pattern, fn, label in routes:
                 m = re.fullmatch(pattern, path)

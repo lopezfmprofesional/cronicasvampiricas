@@ -88,6 +88,9 @@ CREATE TABLE IF NOT EXISTS chronicles (
     map_image_url TEXT NOT NULL DEFAULT '',
     combat_round INTEGER NOT NULL DEFAULT 1,
     combat_turn_index INTEGER NOT NULL DEFAULT 0,
+    night_time TEXT NOT NULL DEFAULT '22:00',
+    dawn_time TEXT NOT NULL DEFAULT '06:00',
+    night_count INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -176,6 +179,7 @@ CREATE TABLE IF NOT EXISTS key_points (
     boon_type TEXT NOT NULL DEFAULT '',
     boon_debtor TEXT NOT NULL DEFAULT '',
     boon_creditor TEXT NOT NULL DEFAULT '',
+    boon_status TEXT NOT NULL DEFAULT 'Pendiente',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE,
@@ -290,6 +294,31 @@ CREATE TABLE IF NOT EXISTS combat_entries (
     FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE SET NULL
 );
 
+CREATE TABLE IF NOT EXISTS map_pins (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chronicle_id INTEGER NOT NULL,
+    label TEXT NOT NULL,
+    x_pct REAL NOT NULL DEFAULT 50,
+    y_pct REAL NOT NULL DEFAULT 50,
+    pin_type TEXT NOT NULL DEFAULT 'Dominio',
+    color TEXT NOT NULL DEFAULT '#e11d48',
+    link_kind TEXT NOT NULL DEFAULT '',
+    link_id INTEGER,
+    notes TEXT NOT NULL DEFAULT '',
+    is_secret INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS custom_templates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    edition TEXT NOT NULL CHECK (edition IN ('V5', 'V20', 'VDA20')),
+    category TEXT NOT NULL DEFAULT 'Mis plantillas',
+    template_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_characters_chronicle ON characters(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_scenes_chronicle ON scenes(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_keypoints_chronicle ON key_points(chronicle_id);
@@ -299,6 +328,7 @@ CREATE INDEX IF NOT EXISTS idx_rolls_chronicle ON dice_rolls(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_chronicle ON sessions(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_domains_chronicle ON domains(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_combat_chronicle ON combat_entries(chronicle_id);
+CREATE INDEX IF NOT EXISTS idx_map_pins_chronicle ON map_pins(chronicle_id);
 """
 
 
@@ -368,6 +398,18 @@ def serialize_domain(row: sqlite3.Row) -> dict[str, Any]:
 def serialize_combat_entry(row: sqlite3.Row) -> dict[str, Any]:
     data = dict(row)
     data["acted"] = bool(data["acted"])
+    return data
+
+
+def serialize_map_pin(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    data["is_secret"] = bool(data["is_secret"])
+    return data
+
+
+def serialize_custom_template(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    data["template"] = _parse_json(data.pop("template_json", "{}"), {})
     return data
 
 
@@ -460,11 +502,22 @@ def _migrate_db(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE chronicles ADD COLUMN combat_round INTEGER NOT NULL DEFAULT 1")
     if "combat_turn_index" not in ch_cols:
         conn.execute("ALTER TABLE chronicles ADD COLUMN combat_turn_index INTEGER NOT NULL DEFAULT 0")
+    if "night_time" not in ch_cols:
+        conn.execute("ALTER TABLE chronicles ADD COLUMN night_time TEXT NOT NULL DEFAULT '22:00'")
+    if "dawn_time" not in ch_cols:
+        conn.execute("ALTER TABLE chronicles ADD COLUMN dawn_time TEXT NOT NULL DEFAULT '06:00'")
+    if "night_count" not in ch_cols:
+        conn.execute("ALTER TABLE chronicles ADD COLUMN night_count INTEGER NOT NULL DEFAULT 1")
 
     # Columna adicional idempotente en characters
     char_cols = _table_columns(conn, "characters")
     if char_cols and "portrait_url" not in char_cols:
         conn.execute("ALTER TABLE characters ADD COLUMN portrait_url TEXT NOT NULL DEFAULT ''")
+
+    # Columna adicional idempotente en key_points
+    kp_cols = _table_columns(conn, "key_points")
+    if kp_cols and "boon_status" not in kp_cols:
+        conn.execute("ALTER TABLE key_points ADD COLUMN boon_status TEXT NOT NULL DEFAULT 'Pendiente'")
 
     conn.commit()
 
@@ -1449,6 +1502,13 @@ def get_overview(db_path: Path | str, chronicle_id: int) -> dict[str, Any] | Non
                 (chronicle_id,),
             ).fetchall()
         ]
+        map_pins = [
+            serialize_map_pin(r)
+            for r in conn.execute(
+                "SELECT * FROM map_pins WHERE chronicle_id = ? ORDER BY id ASC",
+                (chronicle_id,),
+            ).fetchall()
+        ]
         return {
             "chronicle": serialize_chronicle(ch),
             "characters": characters,
@@ -1460,6 +1520,7 @@ def get_overview(db_path: Path | str, chronicle_id: int) -> dict[str, Any] | Non
             "sessions": sessions,
             "domains": domains,
             "combat_entries": combat_entries,
+            "map_pins": map_pins,
         }
 
 
@@ -1502,6 +1563,7 @@ def get_public_table_view(db_path: Path | str, chronicle_id: int) -> dict[str, A
     ]
     visible_rolls = [_strip_secret(rl) for rl in overview["rolls"] if not rl.get("is_secret")][:20]
     visible_domains = [_strip_secret(d) for d in overview["domains"] if not d.get("is_secret")]
+    visible_pins = [_strip_secret(p) for p in overview["map_pins"] if not p.get("is_secret")]
 
     return {
         "chronicle": overview["chronicle"],
@@ -1512,6 +1574,7 @@ def get_public_table_view(db_path: Path | str, chronicle_id: int) -> dict[str, A
         "relationships": visible_rels,
         "rolls": visible_rolls,
         "domains": visible_domains,
+        "map_pins": visible_pins,
     }
 
 
@@ -1758,7 +1821,10 @@ def patch_character_traits(
     if not isinstance(payload, dict):
         raise ValueError("El cuerpo de traits debe ser un objeto JSON.")
 
-    allowed_keys = {"attributes", "skills", "specialties", "virtues", "merits_flaws", "road_name"}
+    allowed_keys = {
+        "attributes", "skills", "specialties", "virtues", "merits_flaws",
+        "road_name", "gear", "retainers", "xp_total", "xp_spent", "xp_log",
+    }
     if "traits" in payload and isinstance(payload["traits"], dict):
         incoming = payload["traits"]
     else:
@@ -1826,6 +1892,45 @@ def patch_character_traits(
 
         if "road_name" in incoming:
             current["road_name"] = str(incoming["road_name"] or "").strip()
+
+        if "gear" in incoming and isinstance(incoming["gear"], list):
+            current["gear"] = [
+                {
+                    "name": str(it.get("name", "")).strip(),
+                    "kind": str(it.get("kind", "Equipo")).strip(),
+                    "rating": str(it.get("rating", "")).strip(),
+                    "notes": str(it.get("notes", "")).strip(),
+                }
+                for it in incoming["gear"]
+                if isinstance(it, dict) and str(it.get("name", "")).strip()
+            ]
+
+        if "retainers" in incoming and isinstance(incoming["retainers"], list):
+            current["retainers"] = [
+                {
+                    "name": str(it.get("name", "")).strip(),
+                    "role": str(it.get("role", "Ghoul / Aliado")).strip(),
+                    "rating": max(0, min(5, _to_int(it.get("rating"), 1))),
+                    "notes": str(it.get("notes", "")).strip(),
+                }
+                for it in incoming["retainers"]
+                if isinstance(it, dict) and str(it.get("name", "")).strip()
+            ]
+
+        if "xp_total" in incoming:
+            current["xp_total"] = max(0, _to_int(incoming["xp_total"], 0))
+        if "xp_spent" in incoming:
+            current["xp_spent"] = max(0, _to_int(incoming["xp_spent"], 0))
+        if "xp_log" in incoming and isinstance(incoming["xp_log"], list):
+            current["xp_log"] = [
+                {
+                    "date": str(it.get("date", "")).strip(),
+                    "cost": _to_int(it.get("cost"), 0),
+                    "description": str(it.get("description", "")).strip(),
+                }
+                for it in incoming["xp_log"]
+                if isinstance(it, dict) and str(it.get("description", "")).strip()
+            ]
 
         conn.execute(
             "UPDATE characters SET traits_json = ?, updated_at = ? WHERE id = ?",
@@ -1968,8 +2073,8 @@ def create_key_point(db_path: Path | str, chronicle_id: int, payload: dict[str, 
             INSERT INTO key_points (
                 chronicle_id, scene_id, category, title, description, visibility,
                 importance, is_secret, secret_notes, character_ids_json,
-                boon_type, boon_debtor, boon_creditor, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                boon_type, boon_debtor, boon_creditor, boon_status, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 chronicle_id,
@@ -1985,6 +2090,7 @@ def create_key_point(db_path: Path | str, chronicle_id: int, payload: dict[str, 
                 str(payload.get("boon_type", "")).strip(),
                 str(payload.get("boon_debtor", "")).strip(),
                 str(payload.get("boon_creditor", "")).strip(),
+                str(payload.get("boon_status", "Pendiente")).strip() or "Pendiente",
                 now,
                 now,
             ),
@@ -2014,7 +2120,7 @@ def update_key_point(db_path: Path | str, key_point_id: int, payload: dict[str, 
             SET scene_id = ?, category = ?, title = ?, description = ?,
                 visibility = ?, importance = ?, is_secret = ?, secret_notes = ?,
                 character_ids_json = ?, boon_type = ?, boon_debtor = ?, boon_creditor = ?,
-                updated_at = ?
+                boon_status = ?, updated_at = ?
             WHERE id = ?
             """,
             (
@@ -2030,6 +2136,7 @@ def update_key_point(db_path: Path | str, key_point_id: int, payload: dict[str, 
                 str(payload.get("boon_type", existing["boon_type"])).strip(),
                 str(payload.get("boon_debtor", existing["boon_debtor"])).strip(),
                 str(payload.get("boon_creditor", existing["boon_creditor"])).strip(),
+                str(payload.get("boon_status", existing["boon_status"])).strip() or "Pendiente",
                 now,
                 key_point_id,
             ),
@@ -2363,8 +2470,8 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
     with get_connection(db_path) as conn:
         cur = conn.execute(
             """
-            INSERT INTO chronicles (title, edition, setting, synopsis, tenets, current_session, map_image_url, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO chronicles (title, edition, setting, synopsis, tenets, current_session, map_image_url, night_time, dawn_time, night_count, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 title,
@@ -2374,6 +2481,9 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
                 str(ch_data.get("tenets", "")).strip(),
                 max(1, _to_int(ch_data.get("current_session"), 1)),
                 str(ch_data.get("map_image_url", "")).strip(),
+                str(ch_data.get("night_time", "22:00")).strip() or "22:00",
+                str(ch_data.get("dawn_time", "06:00")).strip() or "06:00",
+                max(1, _to_int(ch_data.get("night_count"), 1)),
                 now,
                 now,
             ),
@@ -2490,8 +2600,8 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
                 INSERT INTO key_points (
                     chronicle_id, scene_id, category, title, description, visibility,
                     importance, is_secret, secret_notes, character_ids_json,
-                    boon_type, boon_debtor, boon_creditor, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    boon_type, boon_debtor, boon_creditor, boon_status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     new_cid,
@@ -2507,6 +2617,7 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
                     str(kp.get("boon_type", "")),
                     str(kp.get("boon_debtor", "")),
                     str(kp.get("boon_creditor", "")),
+                    str(kp.get("boon_status", "Pendiente")) or "Pendiente",
                     now,
                     now,
                 ),
@@ -2641,6 +2752,37 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
                     _to_bool(dom.get("is_secret", False)),
                     str(dom.get("secret_notes", "")),
                     now,
+                    now,
+                ),
+            )
+
+        for pin in bundle.get("map_pins", []):
+            old_link = pin.get("link_id")
+            lkind = str(pin.get("link_kind", ""))
+            mapped_link = None
+            if old_link is not None:
+                if lkind == "character":
+                    mapped_link = char_map.get(int(old_link))
+                elif lkind == "scene":
+                    mapped_link = scene_map.get(int(old_link))
+            conn.execute(
+                """
+                INSERT INTO map_pins (
+                    chronicle_id, label, x_pct, y_pct, pin_type, color,
+                    link_kind, link_id, notes, is_secret, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    new_cid,
+                    str(pin.get("label", "Pin")).strip() or "Pin",
+                    max(0.0, min(100.0, _to_float(pin.get("x_pct"), 50.0))),
+                    max(0.0, min(100.0, _to_float(pin.get("y_pct"), 50.0))),
+                    str(pin.get("pin_type", "Dominio")),
+                    str(pin.get("color", "#e11d48")) or "#e11d48",
+                    lkind,
+                    mapped_link,
+                    str(pin.get("notes", "")),
+                    _to_bool(pin.get("is_secret", False)),
                     now,
                 ),
             )
@@ -3024,3 +3166,172 @@ def roll_all_combat_initiatives(
         ).fetchall()
         conn.commit()
         return [serialize_combat_entry(r) for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# Cronómetro de la Noche / Alba
+# ---------------------------------------------------------------------------
+
+
+def patch_chronicle_clock(
+    db_path: Path | str,
+    chronicle_id: int,
+    payload: dict[str, Any],
+) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT * FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone()
+        if not existing:
+            return None
+        night_time = str(payload.get("night_time", existing["night_time"])).strip() or "22:00"
+        dawn_time = str(payload.get("dawn_time", existing["dawn_time"])).strip() or "06:00"
+        night_count = max(1, _to_int(payload.get("night_count"), existing["night_count"]))
+        conn.execute(
+            "UPDATE chronicles SET night_time = ?, dawn_time = ?, night_count = ?, updated_at = ? WHERE id = ?",
+            (night_time, dawn_time, night_count, _now_iso(), chronicle_id),
+        )
+        row = conn.execute("SELECT * FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone()
+        conn.commit()
+        return serialize_chronicle(row)
+
+
+# ---------------------------------------------------------------------------
+# Pines interactivos del Mapa
+# ---------------------------------------------------------------------------
+
+
+def create_map_pin(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    label = str(payload.get("label", "")).strip()
+    if not label:
+        raise ValueError("La etiqueta del pin es obligatoria.")
+    link_id = _to_int(payload.get("link_id"), 0) or None
+    now = _now_iso()
+    with get_connection(db_path) as conn:
+        if not conn.execute("SELECT 1 FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone():
+            raise LookupError("Crónica no encontrada.")
+        cur = conn.execute(
+            """
+            INSERT INTO map_pins (
+                chronicle_id, label, x_pct, y_pct, pin_type, color,
+                link_kind, link_id, notes, is_secret, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                chronicle_id,
+                label,
+                max(0.0, min(100.0, _to_float(payload.get("x_pct"), 50.0))),
+                max(0.0, min(100.0, _to_float(payload.get("y_pct"), 50.0))),
+                str(payload.get("pin_type", "Dominio")).strip(),
+                str(payload.get("color", "#e11d48")).strip() or "#e11d48",
+                str(payload.get("link_kind", "")).strip(),
+                link_id,
+                str(payload.get("notes", "")).strip(),
+                _to_bool(payload.get("is_secret", False)),
+                now,
+            ),
+        )
+        _touch_chronicle(conn, chronicle_id)
+        row = conn.execute("SELECT * FROM map_pins WHERE id = ?", (cur.lastrowid,)).fetchone()
+        conn.commit()
+        return serialize_map_pin(row)
+
+
+def update_map_pin(db_path: Path | str, pin_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT * FROM map_pins WHERE id = ?", (pin_id,)).fetchone()
+        if not existing:
+            return None
+        label = str(payload.get("label", existing["label"])).strip()
+        if not label:
+            raise ValueError("La etiqueta del pin es obligatoria.")
+        link_id = (_to_int(payload.get("link_id"), 0) or None) if "link_id" in payload else existing["link_id"]
+        conn.execute(
+            """
+            UPDATE map_pins
+            SET label = ?, x_pct = ?, y_pct = ?, pin_type = ?, color = ?,
+                link_kind = ?, link_id = ?, notes = ?, is_secret = ?
+            WHERE id = ?
+            """,
+            (
+                label,
+                max(0.0, min(100.0, _to_float(payload.get("x_pct"), existing["x_pct"]))),
+                max(0.0, min(100.0, _to_float(payload.get("y_pct"), existing["y_pct"]))),
+                str(payload.get("pin_type", existing["pin_type"])).strip(),
+                str(payload.get("color", existing["color"])).strip() or "#e11d48",
+                str(payload.get("link_kind", existing["link_kind"])).strip(),
+                link_id,
+                str(payload.get("notes", existing["notes"])).strip(),
+                _to_bool(payload["is_secret"]) if "is_secret" in payload else existing["is_secret"],
+                pin_id,
+            ),
+        )
+        _touch_chronicle(conn, existing["chronicle_id"])
+        row = conn.execute("SELECT * FROM map_pins WHERE id = ?", (pin_id,)).fetchone()
+        conn.commit()
+        return serialize_map_pin(row)
+
+
+def delete_map_pin(db_path: Path | str, pin_id: int) -> bool:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT chronicle_id FROM map_pins WHERE id = ?", (pin_id,)).fetchone()
+        if not row:
+            return False
+        conn.execute("DELETE FROM map_pins WHERE id = ?", (pin_id,))
+        _touch_chronicle(conn, row["chronicle_id"])
+        conn.commit()
+        return True
+
+
+# ---------------------------------------------------------------------------
+# Plantillas propias de PNJ (globales entre crónicas)
+# ---------------------------------------------------------------------------
+
+
+def list_custom_templates(db_path: Path | str, edition: str | None = None) -> list[dict[str, Any]]:
+    with get_connection(db_path) as conn:
+        if edition and edition.upper() in VALID_EDITIONS:
+            rows = conn.execute(
+                "SELECT * FROM custom_templates WHERE edition = ? ORDER BY name COLLATE NOCASE ASC",
+                (edition.upper(),),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM custom_templates ORDER BY edition ASC, name COLLATE NOCASE ASC"
+            ).fetchall()
+        return [serialize_custom_template(r) for r in rows]
+
+
+def create_custom_template(db_path: Path | str, payload: dict[str, Any]) -> dict[str, Any]:
+    name = str(payload.get("name", "")).strip()
+    if not name:
+        raise ValueError("El nombre de la plantilla es obligatorio.")
+    edition = str(payload.get("edition", "V5")).upper()
+    if edition not in VALID_EDITIONS:
+        raise ValueError("La edición debe ser 'V5', 'V20' o 'VDA20'.")
+    tpl_data = payload.get("template")
+    if not isinstance(tpl_data, dict):
+        raise ValueError("Los datos de la plantilla deben ser un objeto JSON.")
+    now = _now_iso()
+    with get_connection(db_path) as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO custom_templates (name, edition, category, template_json, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                name,
+                edition,
+                str(payload.get("category", "Mis plantillas")).strip() or "Mis plantillas",
+                json.dumps(tpl_data, ensure_ascii=False),
+                now,
+            ),
+        )
+        row = conn.execute("SELECT * FROM custom_templates WHERE id = ?", (cur.lastrowid,)).fetchone()
+        conn.commit()
+        return serialize_custom_template(row)
+
+
+def delete_custom_template(db_path: Path | str, template_id: int) -> bool:
+    with get_connection(db_path) as conn:
+        cur = conn.execute("DELETE FROM custom_templates WHERE id = ?", (template_id,))
+        conn.commit()
+        return cur.rowcount > 0

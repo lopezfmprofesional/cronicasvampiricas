@@ -4,10 +4,51 @@ import { escapeHtml, roleLabel, threatBadgeClass } from "./utils.js";
 import { getEdition } from "./state.js";
 
 export const TEMPLATE_CATEGORIES = [
+  "★ Mis plantillas",
   "Mortales y Fuerzas",
   "Vástagos",
   "Sobrenaturales",
 ];
+
+export async function saveCharacterAsTemplate(ctx, ch) {
+  const edition = getEdition();
+  const defaultName = ch.name || "Plantilla sin nombre";
+  const name = prompt(`Guardar "${defaultName}" como plantilla reutilizable (${edition}):`, defaultName);
+  if (!name || !name.trim()) return;
+
+  const template = {
+    role: ch.role === "pc" ? "npc" : (ch.role || "npc"),
+    clan: ch.clan || "",
+    sect: ch.sect || "",
+    generation: ch.generation || "",
+    threat_level: ch.threat_level || "Media",
+    concept: ch.concept || "",
+    health_max: ch.health_max || 7,
+    willpower_max: ch.willpower_max || 6,
+    hunger: ch.hunger ?? 0,
+    blood_potency: ch.blood_potency ?? 1,
+    blood_pool: ch.blood_pool ?? 10,
+    blood_pool_max: ch.blood_pool_max ?? 10,
+    humanity: ch.humanity ?? 7,
+    quick_pool: ch.quick_pool || 5,
+    general_difficulty: ch.general_difficulty || 3,
+    disciplines: Array.isArray(ch.disciplines) ? ch.disciplines : [],
+    traits: ch.traits || {},
+    motivations: ch.motivations || "",
+    notes: ch.notes || "",
+  };
+  try {
+    await ctx.api.createTemplate({
+      name: name.trim(),
+      edition,
+      category: "★ Mis plantillas",
+      template,
+    });
+    ctx.showToast(`Plantilla «${name.trim()}» guardada.`, "success");
+  } catch (err) {
+    ctx.showToast(err.message, "error");
+  }
+}
 
 const NAMES_MODERN = [
   "Adrián Salgado", "Lucía Navarro", "Héctor Molina", "Marta Iglesias",
@@ -934,9 +975,30 @@ export const NPC_TEMPLATES = {
 // Modal reutilizable de Masillas / PNJs rápidos (invocación por lotes)
 // ---------------------------------------------------------------------------
 
-export function openQuickNpcModal(ctx, { addToCombat = false } = {}) {
+export async function openQuickNpcModal(ctx, { addToCombat = false } = {}) {
   const edition = getEdition();
-  const list = NPC_TEMPLATES[edition] || NPC_TEMPLATES.V5;
+  let customRows = [];
+  try {
+    const res = await ctx.api.listTemplates(edition);
+    customRows = res.templates || [];
+  } catch {
+    customRows = [];
+  }
+
+  const mapCustom = () => customRows.map((row) => ({
+    ...(row.template || {}),
+    id: `custom_${row.id}`,
+    customId: row.id,
+    category: "★ Mis plantillas",
+    label: row.name,
+    role: row.template?.role || "npc",
+    threat_level: row.template?.threat_level || "Media",
+    health_max: row.template?.health_max || 7,
+    quick_pool: row.template?.quick_pool || 5,
+    concept: row.template?.concept || "Plantilla personalizada",
+  }));
+
+  const buildList = () => [...mapCustom(), ...(NPC_TEMPLATES[edition] || NPC_TEMPLATES.V5)];
   let activeCat = "";
   let search = "";
   let qty = 1;
@@ -944,11 +1006,12 @@ export function openQuickNpcModal(ctx, { addToCombat = false } = {}) {
   let joinCombat = Boolean(addToCombat);
 
   const renderModal = (root) => {
+    const list = buildList();
     const q = search.trim().toLowerCase();
     const filtered = list.filter((tpl) => {
       if (activeCat && tpl.category !== activeCat) return false;
       if (q) {
-        const hay = `${tpl.label} ${tpl.category} ${tpl.concept} ${tpl.notes || ""} ${tpl.clan}`.toLowerCase();
+        const hay = `${tpl.label} ${tpl.category} ${tpl.concept} ${tpl.notes || ""} ${tpl.clan || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -968,9 +1031,12 @@ export function openQuickNpcModal(ctx, { addToCombat = false } = {}) {
               <div class="muted" style="font-size:0.78rem">${escapeHtml(tpl.concept)}</div>
               ${tpl.notes ? `<div class="soft" style="font-size:0.74rem;margin-top:2px">${escapeHtml(tpl.notes)}</div>` : ""}
             </div>
-            <button type="button" class="btn btn-sm btn-crimson" data-spawn-tpl="${tpl.id}">
-              ⚡ Invocar${qty > 1 ? ` ×${qty}` : ""}
-            </button>
+            <div style="display:flex;gap:6px;align-items:center">
+              ${tpl.customId ? `<button type="button" class="icon-btn" data-del-custom="${tpl.customId}" title="Borrar plantilla propia">🗑</button>` : ""}
+              <button type="button" class="btn btn-sm btn-crimson" data-spawn-tpl="${tpl.id}">
+                ⚡ Invocar${qty > 1 ? ` ×${qty}` : ""}
+              </button>
+            </div>
           </div>`).join("")
       : `<div class="empty-state" style="padding:20px"><p>No hay masillas que coincidan con ese filtro.</p></div>`;
 
@@ -1022,9 +1088,25 @@ export function openQuickNpcModal(ctx, { addToCombat = false } = {}) {
       joinCombat = e.target.checked;
     });
 
+    root.querySelectorAll("[data-del-custom]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const cid = Number(btn.dataset.delCustom);
+        if (!confirm("¿Eliminar esta plantilla personalizada?")) return;
+        try {
+          await ctx.api.deleteTemplate(cid);
+          customRows = customRows.filter((r) => r.id !== cid);
+          renderModal(root);
+          ctx.showToast("Plantilla eliminada.", "success");
+        } catch (err) {
+          ctx.showToast(err.message, "error");
+        }
+      });
+    });
+
     root.querySelectorAll("[data-spawn-tpl]").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        const tpl = list.find((t) => t.id === btn.dataset.spawnTpl);
+        const listNow = buildList();
+        const tpl = listNow.find((t) => t.id === btn.dataset.spawnTpl);
         if (!tpl) return;
         const baseLabel = tpl.label.split("/")[0].trim();
         const countExisting = (ctx.state.overview?.characters || [])
@@ -1038,7 +1120,7 @@ export function openQuickNpcModal(ctx, { addToCombat = false } = {}) {
               : (qty === 1 && countExisting === 0)
                 ? baseLabel
                 : `${baseLabel} #${countExisting + i + 1}`;
-            const { id: _ignoreId, category: _ignoreCat, label: _ignoreLabel, ...charPayload } = tpl;
+            const { id: _ignoreId, customId: _ignoreC, category: _ignoreCat, label: _ignoreLabel, ...charPayload } = tpl;
             const created = await ctx.api.createCharacter(ctx.state.activeChronicleId, {
               ...charPayload,
               name,

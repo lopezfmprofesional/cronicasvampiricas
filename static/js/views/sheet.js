@@ -15,8 +15,10 @@ import {
   formatDots,
   renderCharacterTrackers,
   getCharacterAlerts,
+  calculateXpCost,
 } from "../utils.js";
 import { openCharacterModal } from "./characters.js";
+import { saveCharacterAsTemplate } from "../npc_templates.js";
 import {
   exportCharacterMarkdown,
   downloadTextFile,
@@ -135,6 +137,7 @@ export function openCharacterSheetModal(ctx, characterId) {
             </div>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn btn-sm btn-gold" id="sheet-save-tpl" title="Guardar esta ficha como plantilla reutilizable">★ Plantilla</button>
             <button type="button" class="btn btn-sm" id="sheet-export-md" title="Descargar hoja en Markdown">📄 MD</button>
             <button type="button" class="btn btn-sm" id="sheet-print" title="Vista imprimible / PDF">🖨 Imprimir</button>
             <button type="button" class="btn btn-sm" id="sheet-edit-base">✎ Editar ficha</button>
@@ -219,6 +222,113 @@ export function openCharacterSheetModal(ctx, characterId) {
             <button type="button" class="btn btn-sm btn-gold" id="sheet-save-merits">Guardar Ventajas / Defectos</button>
           </div>
         </div>
+
+        <!-- Equipo, Armas y Armadura -->
+        <div class="sheet-section">
+          <div class="sheet-section-header">
+            <h3>🗡 Equipo, Armas y Armadura</h3>
+          </div>
+          ${traits.gear.length ? `
+            <table class="disc-table" style="margin-bottom:8px">
+              <thead><tr><th>Objeto / Arma</th><th>Tipo</th><th>Daño / Valor</th><th>Notas</th><th style="width:32px"></th></tr></thead>
+              <tbody>
+                ${traits.gear.map((g, i) => `
+                  <tr>
+                    <td><strong>${escapeHtml(g.name)}</strong></td>
+                    <td class="muted">${escapeHtml(g.kind || "Equipo")}</td>
+                    <td class="mono text-gold">${escapeHtml(g.rating || "—")}</td>
+                    <td class="muted" style="font-size:0.76rem">${escapeHtml(g.notes || "")}</td>
+                    <td><button type="button" class="icon-btn" data-del-gear="${i}" style="width:24px;height:24px">✕</button></td>
+                  </tr>`).join("")}
+              </tbody>
+            </table>` : `<div class="muted" style="font-size:0.8rem;margin-bottom:8px">Sin armas ni equipo registrado.</div>`}
+          <form id="sheet-gear-form" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+            <input id="gr-name" type="text" placeholder="Nombre (ej: Espada larga, Pistola 9mm, Chaleco)" style="flex:1;min-width:160px;background:var(--bg-input);border:1px solid var(--border-strong);color:var(--text);border-radius:6px;padding:6px 8px;font-size:0.82rem" />
+            <select id="gr-kind" style="background:var(--bg-input);border:1px solid var(--border-strong);color:var(--text);border-radius:6px;padding:6px 8px;font-size:0.82rem">
+              <option>Arma</option><option>Armadura</option><option>Equipo</option><option>Reliquia</option>
+            </select>
+            <input id="gr-rating" type="text" placeholder="Daño / Prot. (ej: +2 letal)" style="width:130px;background:var(--bg-input);border:1px solid var(--border-strong);color:var(--text);border-radius:6px;padding:6px 8px;font-size:0.82rem" />
+            <input id="gr-notes" type="text" placeholder="Notas" style="width:140px;background:var(--bg-input);border:1px solid var(--border-strong);color:var(--text);border-radius:6px;padding:6px 8px;font-size:0.82rem" />
+            <button type="submit" class="btn btn-sm">+ Añadir</button>
+          </form>
+        </div>
+
+        <!-- Refugios, Ghouls y Contactos -->
+        <div class="sheet-section">
+          <div class="sheet-section-header">
+            <h3>🏰 Refugios, Ghouls y Contactos</h3>
+          </div>
+          ${traits.retainers.length ? `
+            <table class="disc-table" style="margin-bottom:8px">
+              <thead><tr><th>Nombre</th><th>Rol / Tipo</th><th>Nivel</th><th>Notas</th><th style="width:32px"></th></tr></thead>
+              <tbody>
+                ${traits.retainers.map((r, i) => `
+                  <tr>
+                    <td><strong>${escapeHtml(r.name)}</strong></td>
+                    <td class="muted">${escapeHtml(r.role || "Ghoul")}</td>
+                    <td class="dots-text">${formatDots(r.rating || 1, 5)}</td>
+                    <td class="muted" style="font-size:0.76rem">${escapeHtml(r.notes || "")}</td>
+                    <td><button type="button" class="icon-btn" data-del-ret="${i}" style="width:24px;height:24px">✕</button></td>
+                  </tr>`).join("")}
+              </tbody>
+            </table>` : `<div class="muted" style="font-size:0.8rem;margin-bottom:8px">Sin refugios ni retenedores registrados.</div>`}
+          <form id="sheet-ret-form" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+            <input id="rt-name" type="text" placeholder="Nombre (ej: Refugio de Atocha, Pedro)" style="flex:1;min-width:160px;background:var(--bg-input);border:1px solid var(--border-strong);color:var(--text);border-radius:6px;padding:6px 8px;font-size:0.82rem" />
+            <select id="rt-role" style="background:var(--bg-input);border:1px solid var(--border-strong);color:var(--text);border-radius:6px;padding:6px 8px;font-size:0.82rem">
+              <option>Ghoul</option><option>Refugio</option><option>Contacto</option><option>Aliado</option><option>Rebaño</option><option>Criado</option>
+            </select>
+            <input id="rt-rating" type="number" min="1" max="5" value="1" title="Nivel (1-5)" style="width:60px;background:var(--bg-input);border:1px solid var(--border-strong);color:var(--text);border-radius:6px;padding:6px 8px;font-size:0.82rem" />
+            <input id="rt-notes" type="text" placeholder="Notas" style="width:150px;background:var(--bg-input);border:1px solid var(--border-strong);color:var(--text);border-radius:6px;padding:6px 8px;font-size:0.82rem" />
+            <button type="submit" class="btn btn-sm">+ Añadir</button>
+          </form>
+        </div>
+
+        <!-- Experiencia (PX) y Calculadora -->
+        <div class="sheet-section">
+          <div class="sheet-section-header">
+            <h3>⭐ Experiencia (PX) y Calculadora (${editionLabel(edition)})</h3>
+            <div class="badges">
+              <span class="badge badge-gold mono">Total: ${traits.xp_total}</span>
+              <span class="badge mono">Gastados: ${traits.xp_spent}</span>
+              <span class="badge ${traits.xp_total - traits.xp_spent >= 0 ? "badge-emerald" : "badge-crimson"} mono">Disponibles: ${traits.xp_total - traits.xp_spent}</span>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+            <button type="button" class="btn btn-xs btn-gold" data-xp-add="1">+1 PX</button>
+            <button type="button" class="btn btn-xs btn-gold" data-xp-add="2">+2 PX</button>
+            <button type="button" class="btn btn-xs btn-gold" data-xp-add="3">+3 PX</button>
+            <button type="button" class="btn btn-xs" data-xp-add="5">+5 PX</button>
+            <button type="button" class="btn btn-xs btn-ghost" id="btn-xp-set-total">Fijar total…</button>
+          </div>
+          <form id="sheet-xp-calc-form" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:8px 10px;border-radius:6px;background:rgba(0,0,0,0.22);border:1px solid var(--border)">
+            <select id="xpc-type" style="background:var(--bg-input);border:1px solid var(--border-strong);color:var(--text);border-radius:6px;padding:5px 8px;font-size:0.8rem">
+              <option value="attribute">Atributo</option>
+              <option value="skill">Habilidad</option>
+              <option value="specialty">Especialidad</option>
+              <option value="disc_clan">Disciplina de clan</option>
+              <option value="disc_out">Disciplina ajena</option>
+              <option value="disc_caitiff">Disciplina Caitiff</option>
+              ${edition === "V5"
+                ? `<option value="blood_potency">Potencia de Sangre</option><option value="ritual">Ritual / Fórmula</option><option value="advantage">Ventaja (por punto)</option>`
+                : `<option value="willpower">Fuerza de Voluntad</option><option value="humanity">Humanidad / Camino</option><option value="virtue">Virtud</option>`}
+            </select>
+            <label class="muted" style="font-size:0.76rem">de</label>
+            <input id="xpc-from" type="number" min="0" max="9" value="2" style="width:54px;background:var(--bg-input);border:1px solid var(--border-strong);color:var(--text);border-radius:6px;padding:5px 6px;font-size:0.8rem" />
+            <label class="muted" style="font-size:0.76rem">a</label>
+            <input id="xpc-to" type="number" min="1" max="10" value="3" style="width:54px;background:var(--bg-input);border:1px solid var(--border-strong);color:var(--text);border-radius:6px;padding:5px 6px;font-size:0.8rem" />
+            <span class="badge badge-gold mono" id="xpc-result">Coste: ${calculateXpCost(edition, "attribute", 2, 3)} PX</span>
+            <input id="xpc-desc" type="text" placeholder="Concepto (ej: Dominación 3)" style="flex:1;min-width:140px;background:var(--bg-input);border:1px solid var(--border-strong);color:var(--text);border-radius:6px;padding:5px 8px;font-size:0.8rem" />
+            <button type="submit" class="btn btn-xs btn-crimson">Registrar gasto</button>
+          </form>
+          ${traits.xp_log.length ? `
+            <div style="margin-top:8px;max-height:140px;overflow-y:auto">
+              ${traits.xp_log.slice().reverse().map((entry, idx) => `
+                <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.78rem;padding:4px 0;border-bottom:1px solid var(--border)">
+                  <span><span class="muted mono">${escapeHtml(entry.date || "")}</span> ${escapeHtml(entry.description)}</span>
+                  <span class="mono text-crimson">${entry.cost > 0 ? `−${entry.cost}` : `+${Math.abs(entry.cost)}`} PX</span>
+                </div>`).join("")}
+            </div>` : ""}
+        </div>
       </div>`;
 
     const bodyEl = document.getElementById("modal-body");
@@ -232,6 +342,9 @@ export function openCharacterSheetModal(ctx, characterId) {
   };
 
   const bindEvents = (root, ch, traits) => {
+    // Guardar como plantilla reutilizable
+    root.querySelector("#sheet-save-tpl")?.addEventListener("click", () => saveCharacterAsTemplate(ctx, ch));
+
     // Editar ficha base
     root.querySelector("#sheet-edit-base")?.addEventListener("click", () => {
       openCharacterModal(ctx, ch, ch.role);
@@ -366,6 +479,131 @@ export function openCharacterSheetModal(ctx, characterId) {
         const updated = await ctx.api.patchTraits(ch.id, { merits_flaws: val });
         updateLocalChar(updated);
         ctx.showToast("Ventajas y Defectos guardados.", "success");
+      } catch (err) {
+        ctx.showToast(err.message, "error");
+      }
+    });
+
+    // Equipo y armas
+    root.querySelector("#sheet-gear-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const name = root.querySelector("#gr-name").value.trim();
+      if (!name) return;
+      const next = [...traits.gear, {
+        name,
+        kind: root.querySelector("#gr-kind").value,
+        rating: root.querySelector("#gr-rating").value.trim(),
+        notes: root.querySelector("#gr-notes").value.trim(),
+      }];
+      try {
+        const updated = await ctx.api.patchTraits(ch.id, { gear: next });
+        updateLocalChar(updated);
+        renderContent();
+      } catch (err) {
+        ctx.showToast(err.message, "error");
+      }
+    });
+    root.querySelectorAll("[data-del-gear]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const next = traits.gear.filter((_, i) => i !== Number(btn.dataset.delGear));
+        try {
+          const updated = await ctx.api.patchTraits(ch.id, { gear: next });
+          updateLocalChar(updated);
+          renderContent();
+        } catch (err) {
+          ctx.showToast(err.message, "error");
+        }
+      });
+    });
+
+    // Refugios, Ghouls y Contactos
+    root.querySelector("#sheet-ret-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const name = root.querySelector("#rt-name").value.trim();
+      if (!name) return;
+      const next = [...traits.retainers, {
+        name,
+        role: root.querySelector("#rt-role").value,
+        rating: Number(root.querySelector("#rt-rating").value) || 1,
+        notes: root.querySelector("#rt-notes").value.trim(),
+      }];
+      try {
+        const updated = await ctx.api.patchTraits(ch.id, { retainers: next });
+        updateLocalChar(updated);
+        renderContent();
+      } catch (err) {
+        ctx.showToast(err.message, "error");
+      }
+    });
+    root.querySelectorAll("[data-del-ret]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const next = traits.retainers.filter((_, i) => i !== Number(btn.dataset.delRet));
+        try {
+          const updated = await ctx.api.patchTraits(ch.id, { retainers: next });
+          updateLocalChar(updated);
+          renderContent();
+        } catch (err) {
+          ctx.showToast(err.message, "error");
+        }
+      });
+    });
+
+    // Experiencia (PX) y calculadora
+    root.querySelectorAll("[data-xp-add]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const add = Number(btn.dataset.xpAdd);
+        const today = new Date().toISOString().slice(0, 10);
+        try {
+          const updated = await ctx.api.patchTraits(ch.id, {
+            xp_total: (traits.xp_total || 0) + add,
+            xp_log: [...traits.xp_log, { date: today, cost: -add, description: `Ganados ${add} PX` }],
+          });
+          updateLocalChar(updated);
+          renderContent();
+        } catch (err) {
+          ctx.showToast(err.message, "error");
+        }
+      });
+    });
+    root.querySelector("#btn-xp-set-total")?.addEventListener("click", async () => {
+      const val = prompt("Total de PX acumulados del personaje:", String(traits.xp_total || 0));
+      if (val === null) return;
+      const num = Math.max(0, Number(val) || 0);
+      try {
+        const updated = await ctx.api.patchTraits(ch.id, { xp_total: num });
+        updateLocalChar(updated);
+        renderContent();
+      } catch (err) {
+        ctx.showToast(err.message, "error");
+      }
+    });
+
+    const updateXpPreview = () => {
+      const t = root.querySelector("#xpc-type").value;
+      const f = Number(root.querySelector("#xpc-from").value) || 0;
+      const to = Math.max(f + 1, Number(root.querySelector("#xpc-to").value) || (f + 1));
+      const cost = calculateXpCost(edition, t, f, to);
+      root.querySelector("#xpc-result").textContent = `Coste: ${cost} PX`;
+      return { t, f, to, cost };
+    };
+    root.querySelector("#xpc-type")?.addEventListener("change", updateXpPreview);
+    root.querySelector("#xpc-from")?.addEventListener("input", updateXpPreview);
+    root.querySelector("#xpc-to")?.addEventListener("input", updateXpPreview);
+    root.querySelector("#sheet-xp-calc-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const { t, f, to, cost } = updateXpPreview();
+      const labelEl = root.querySelector("#xpc-type");
+      const typeLabel = labelEl.options[labelEl.selectedIndex]?.text || t;
+      const desc = root.querySelector("#xpc-desc").value.trim() || `${typeLabel} (${f} → ${to})`;
+      const today = new Date().toISOString().slice(0, 10);
+      try {
+        const updated = await ctx.api.patchTraits(ch.id, {
+          xp_spent: (traits.xp_spent || 0) + cost,
+          xp_log: [...traits.xp_log, { date: today, cost, description: desc }],
+        });
+        updateLocalChar(updated);
+        renderContent();
+        ctx.showToast(`Registrado gasto de ${cost} PX.`, "success");
       } catch (err) {
         ctx.showToast(err.message, "error");
       }

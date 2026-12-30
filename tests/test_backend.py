@@ -211,10 +211,17 @@ class TestDatabaseAndAPI(unittest.TestCase):
             "/js/views/combat.js",
             "/js/views/sessions.js",
             "/js/views/domains.js",
+            "/js/generators.js",
+            "/manifest.json",
+            "/sw.js",
+            "/icon.svg",
         ]:
             st, h, content = self._req("GET", asset)
             self.assertEqual(st, 200, f"Fallo cargando {asset}")
-            self.assertTrue(len(content) > 50, f"{asset} vacío")
+            if isinstance(content, dict):
+                self.assertTrue(len(content) > 0, f"{asset} vacío")
+            else:
+                self.assertTrue(len(content) > 50, f"{asset} vacío")
             if asset.endswith(".js"):
                 self.assertIn("javascript", h.get("Content-Type", "").lower())
             elif asset.endswith(".css"):
@@ -527,6 +534,87 @@ class TestDatabaseAndAPI(unittest.TestCase):
             db.backup_db_if_needed(self.db_path, max_backups=3)
         backups = list((self.db_path.parent / "backups").glob(f"{self.db_path.stem}_*.db"))
         self.assertEqual(len(backups), 3)
+
+    def test_clock_pins_templates_boon_status_gear_xp_and_pwa(self):
+        # 1. Crear crónica y actualizar cronómetro nocturno
+        st, _, ch = self._req("POST", "/api/chronicles", {"title": "Praga Nocturna", "edition": "V5"})
+        self.assertEqual(st, 201)
+        cid = ch["id"]
+
+        st, _, clk = self._req("PATCH", f"/api/chronicles/{cid}/clock", {
+            "night_time": "05:30", "dawn_time": "06:00", "night_count": 3,
+        })
+        self.assertEqual(st, 200)
+        self.assertEqual(clk["night_time"], "05:30")
+        self.assertEqual(clk["night_count"], 3)
+
+        # 2. Prestación con estado
+        st, _, kp = self._req("POST", f"/api/chronicles/{cid}/keypoints", {
+            "category": "Prestación",
+            "title": "Favor en la corte",
+            "boon_type": "Mayor",
+            "boon_debtor": "Clara",
+            "boon_creditor": "Príncipe",
+            "boon_status": "Pendiente",
+        })
+        self.assertEqual(st, 201)
+        self.assertEqual(kp["boon_status"], "Pendiente")
+        st, _, kp_up = self._req("PUT", f"/api/keypoints/{kp['id']}", {"boon_status": "Saldada"})
+        self.assertEqual(st, 200)
+        self.assertEqual(kp_up["boon_status"], "Saldada")
+
+        # 3. Equipo, retenedores y PX en traits
+        st, _, pc = self._req("POST", f"/api/chronicles/{cid}/characters", {"role": "pc", "name": "Tomáš"})
+        self.assertEqual(st, 201)
+        st, _, pc_tr = self._req("PATCH", f"/api/characters/{pc['id']}/traits", {
+            "gear": [{"name": "Estaca de roble", "kind": "Arma", "rating": "+2", "notes": "Corazón"}],
+            "retainers": [{"name": "Jana", "role": "Ghoul", "rating": 2, "notes": "Conductora"}],
+            "xp_total": 15,
+            "xp_spent": 9,
+            "xp_log": [{"date": "2026-12-30", "cost": 9, "description": "Subir Dominación"}],
+        })
+        self.assertEqual(st, 200)
+        self.assertEqual(len(pc_tr["traits"]["gear"]), 1)
+        self.assertEqual(pc_tr["traits"]["retainers"][0]["name"], "Jana")
+        self.assertEqual(pc_tr["traits"]["xp_total"], 15)
+        self.assertEqual(pc_tr["traits"]["xp_spent"], 9)
+
+        # 4. Pines del mapa (uno público, uno secreto) + filtrado /mesa + export/import
+        st, _, p_pub = self._req("POST", f"/api/chronicles/{cid}/pins", {
+            "label": "Puente Carlos", "x_pct": 42.5, "y_pct": 61.2, "pin_type": "Elíseo", "link_kind": "character", "link_id": pc["id"],
+        })
+        self.assertEqual(st, 201)
+        st, _, p_sec = self._req("POST", f"/api/chronicles/{cid}/pins", {
+            "label": "Nido Secreto", "x_pct": 12.0, "y_pct": 88.0, "is_secret": True,
+        })
+        self.assertEqual(st, 201)
+
+        st, _, pub = self._req("GET", f"/api/public/chronicles/{cid}/table")
+        self.assertEqual(st, 200)
+        self.assertEqual(len(pub["map_pins"]), 1)
+        self.assertEqual(pub["map_pins"][0]["label"], "Puente Carlos")
+
+        st, _, bundle = self._req("GET", f"/api/chronicles/{cid}/export")
+        self.assertEqual(st, 200)
+        self.assertEqual(bundle["chronicle"]["night_time"], "05:30")
+        st, _, imp = self._req("POST", "/api/chronicles/import", bundle)
+        self.assertEqual(st, 201)
+        st, _, imp_ov = self._req("GET", f"/api/chronicles/{imp['id']}/overview")
+        self.assertEqual(len(imp_ov["map_pins"]), 2)
+        self.assertEqual(imp_ov["chronicle"]["night_count"], 3)
+
+        # 5. Plantillas personalizadas de PNJ (globales)
+        st, _, tpl = self._req("POST", "/api/templates", {
+            "name": "Guardia del Puente",
+            "edition": "V5",
+            "template": {"role": "antagonist", "health_max": 6, "quick_pool": 5},
+        })
+        self.assertEqual(st, 201)
+        st, _, tpls = self._req("GET", "/api/templates?edition=V5")
+        self.assertEqual(st, 200)
+        self.assertTrue(any(t["name"] == "Guardia del Puente" for t in tpls["templates"]))
+        st, _, _ = self._req("DELETE", f"/api/templates/{tpl['id']}")
+        self.assertEqual(st, 200)
 
 
 if __name__ == "__main__":
