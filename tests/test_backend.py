@@ -337,6 +337,95 @@ class TestDatabaseAndAPI(unittest.TestCase):
         self.assertEqual(up2["traits"]["skills"]["Atletismo"], 3)
         self.assertEqual(up2["traits"]["virtues"]["Coraje"], 4)
 
+    def test_vda20_chronicle_migration_traits_and_rolls(self):
+        import sqlite3
+
+        # 1. Crear crónica Edad Oscura V20 (VDA20)
+        st, _, da = self._req("POST", "/api/chronicles", {
+            "title": "Toledo Nocturno 1242",
+            "edition": "VDA20",
+            "setting": "Reino de Castilla, 1242",
+        })
+        self.assertEqual(st, 201)
+        da_id = da["id"]
+        self.assertEqual(da["edition"], "VDA20")
+
+        # 2. Crear Capadocio y guardar Camino + habilidades medievales
+        st, _, ch = self._req("POST", f"/api/chronicles/{da_id}/characters", {
+            "role": "pc",
+            "name": "Fray Gonzalo de Toledo",
+            "clan": "Capadocio",
+            "sect": "Altos Clanes",
+            "generation": "10.ª",
+            "blood_pool": 12,
+            "blood_pool_max": 13,
+        })
+        self.assertEqual(st, 201)
+
+        st, _, ch_tr = self._req("PATCH", f"/api/characters/{ch['id']}/traits", {
+            "road_name": "Camino de los Huesos",
+            "skills": {"Arquería": 2, "Montar": 3, "Teología": 4, "Senescal": 2},
+            "virtues": {"Conciencia / Convicción": 4, "Autocontrol / Instinto": 3, "Coraje": 3},
+        })
+        self.assertEqual(st, 200)
+        self.assertEqual(ch_tr["traits"]["road_name"], "Camino de los Huesos")
+        self.assertEqual(ch_tr["traits"]["skills"]["Teología"], 4)
+        self.assertEqual(ch_tr["traits"]["skills"]["Montar"], 3)
+
+        # 3. Tiradas clásicas y de Virtud etiquetadas como VDA20
+        st, _, r_pool = self._req("POST", f"/api/chronicles/{da_id}/rolls", {
+            "mode": "v20_pool", "character_id": ch["id"], "pool": 5, "difficulty": 7, "label": "Montar a caballo",
+        })
+        self.assertEqual(st, 201)
+        self.assertEqual(r_pool["edition"], "VDA20")
+        self.assertEqual(r_pool["result"]["edition"], "VDA20")
+
+        st, _, r_virt = self._req("POST", f"/api/chronicles/{da_id}/rolls", {
+            "mode": "v20_virtue", "character_id": ch["id"], "pool": 4, "difficulty": 6, "label": "Degeneración",
+        })
+        self.assertEqual(st, 201)
+        self.assertEqual(r_virt["edition"], "VDA20")
+        self.assertEqual(r_virt["result"]["edition"], "VDA20")
+
+        # 4. Exportar e importar crónica VDA20 íntegra
+        st, _, bundle = self._req("GET", f"/api/chronicles/{da_id}/export")
+        self.assertEqual(st, 200)
+        self.assertEqual(bundle["chronicle"]["edition"], "VDA20")
+        st, _, imp = self._req("POST", "/api/chronicles/import", bundle)
+        self.assertEqual(st, 201)
+        self.assertEqual(imp["edition"], "VDA20")
+
+        # 5. Migración automática desde BD legacy con CHECK (edition IN ('V5', 'V20'))
+        with tempfile.TemporaryDirectory() as leg_dir:
+            leg_db = Path(leg_dir) / "legacy.db"
+            conn = sqlite3.connect(str(leg_db))
+            conn.executescript(
+                """
+                CREATE TABLE chronicles (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    edition TEXT NOT NULL CHECK (edition IN ('V5', 'V20')),
+                    setting TEXT NOT NULL DEFAULT '',
+                    synopsis TEXT NOT NULL DEFAULT '',
+                    tenets TEXT NOT NULL DEFAULT '',
+                    current_session INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                INSERT INTO chronicles (title, edition, setting, synopsis, tenets, current_session, created_at, updated_at)
+                VALUES ('Legacy V5', 'V5', 'Madrid', '', '', 1, '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00');
+                """
+            )
+            conn.commit()
+            conn.close()
+
+            db.init_db(leg_db, seed_demo=False)
+            ch_list = db.list_chronicles(leg_db)
+            self.assertEqual(len(ch_list), 1)
+            self.assertEqual(ch_list[0]["title"], "Legacy V5")
+            created_da = db.create_chronicle(leg_db, {"title": "Constantinopla 1204", "edition": "VDA20"})
+            self.assertEqual(created_da["edition"], "VDA20")
+
 
 if __name__ == "__main__":
     unittest.main()

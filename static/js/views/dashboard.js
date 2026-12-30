@@ -15,6 +15,8 @@ import {
   renderDiceChips,
   statusBadgeClass,
   formatTimeShort,
+  editionLabel,
+  editionBadgeClass,
 } from "../utils.js";
 import { openCharacterSheetModal } from "./sheet.js";
 
@@ -98,7 +100,7 @@ export function renderDashboard(container, ctx) {
     <section class="dashboard-hero">
       <div>
         <div class="badges" style="margin-bottom:6px">
-          <span class="edition-badge ${edition === "V20" ? "v20" : ""}">${edition}</span>
+          <span class="edition-badge ${editionBadgeClass(edition)}">${editionLabel(edition)}</span>
           <span class="badge badge-gold">Sesión actual #${chronicle.current_session || 1}</span>
           ${ctx.state.hideSecrets ? `<span class="badge badge-emerald">Modo Pantalla activo</span>` : ""}
         </div>

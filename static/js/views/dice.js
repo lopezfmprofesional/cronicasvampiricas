@@ -1,7 +1,7 @@
 // Lanzador de Dados completo para V5 y V20 (usable en vista ampliada y en cajón lateral)
 
 import { getEdition, getCharacters, getScenes, getRolls } from "../state.js";
-import { escapeHtml, renderDiceChips, formatTimeShort } from "../utils.js";
+import { escapeHtml, editionLabel, renderDiceChips, formatTimeShort } from "../utils.js";
 
 const V5_MODES = [
   { id: "v5_pool", label: "Reserva + Ansia" },
@@ -12,7 +12,7 @@ const V5_MODES = [
 
 const V20_MODES = [
   { id: "v20_pool", label: "Tirada clásica" },
-  { id: "v20_virtue", label: "Virtud / Frenesí" },
+  { id: "v20_virtue", label: "Virtud / Camino / Frenesí" },
 ];
 
 function ensureValidMode(ctx) {
@@ -29,11 +29,13 @@ export function renderDiceView(container, ctx) {
   container.innerHTML = `
     <div class="view-header">
       <div>
-        <h1>Lanzador de Dados (${ed})</h1>
+        <h1>Lanzador de Dados (${editionLabel(ed)})</h1>
         <div class="view-header-sub">
           ${ed === "V5"
             ? "Mecánica oficial V5: dados de Ansia, Críticos Sangrientos, Fallos Bestiales, repetición con Voluntad, Enardecimiento y Remordimiento."
-            : "Mecánica clásica V20: dificultad variable 2–10, Especialidad, 1s que restan éxitos, Fracaso (Botch) y tiradas de Virtud."}
+            : ed === "VDA20"
+              ? "Mecánica Edad Oscura V20: dificultad variable 2–10, Especialidad, 1s que restan éxitos, Fracaso (Botch) y tiradas de Virtud / Camino."
+              : "Mecánica clásica V20: dificultad variable 2–10, Especialidad, 1s que restan éxitos, Fracaso (Botch) y tiradas de Virtud."}
         </div>
       </div>
     </div>
@@ -154,7 +156,7 @@ function renderRollerPanel(root, ctx, { inDrawer = false }) {
   }
 
   let latestResultHtml = "";
-  if (latestRoll && latestRoll.edition === ed) {
+  if (latestRoll && (latestRoll.edition === ed || (ed === "VDA20" && latestRoll.edition === "V20"))) {
     const res = latestRoll.result || {};
     const canWpReroll = res.mode === "v5_pool" && !res.willpower_rerolled && (res.normal_dice || []).length > 0;
     const canApplyRouseHunger = res.mode === "v5_rouse" && !res.is_success && latestRoll.character_id;

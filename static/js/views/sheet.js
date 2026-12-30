@@ -2,11 +2,13 @@
 
 import { getEdition } from "../state.js";
 import {
-  V5_ATTRIBUTES,
-  V20_ATTRIBUTES,
-  V5_SKILLS,
-  V20_SKILLS,
   V20_VIRTUES,
+  VDA20_ROADS,
+  isClassicEdition,
+  editionLabel,
+  editionBadgeClass,
+  getAttributesForEdition,
+  getSkillsForEdition,
   normalizeTraits,
   escapeHtml,
   roleLabel,
@@ -31,9 +33,10 @@ export function openCharacterSheetModal(ctx, characterId) {
   const renderContent = () => {
     const ch = ctx.state.overview?.characters.find((c) => c.id === characterId);
     if (!ch) return;
+    const classic = isClassicEdition(edition);
     const traits = normalizeTraits(ch.traits, edition);
-    const attrDefs = edition === "V20" ? V20_ATTRIBUTES : V5_ATTRIBUTES;
-    const skillDefs = edition === "V20" ? V20_SKILLS : V5_SKILLS;
+    const attrDefs = getAttributesForEdition(edition);
+    const skillDefs = getSkillsForEdition(edition);
     const discs = Array.isArray(ch.disciplines) ? ch.disciplines : [];
     const totalPool = combo.reduce((sum, item) => sum + (Number(item.value) || 0), 0);
 
@@ -60,11 +63,18 @@ export function openCharacterSheetModal(ctx, characterId) {
         ${col.items.map((name) => makeTraitRow("skills", name, Number(traits.skills[name] ?? 0), false)).join("")}
       </div>`).join("");
 
-    const virtuesHtml = edition === "V20"
+    const virtuesHtml = classic
       ? `
         <div class="sheet-section">
           <div class="sheet-section-header">
-            <h3>Virtudes (V20)</h3>
+            <h3>${edition === "VDA20" ? "Virtudes y Camino (Edad Oscura V20)" : "Virtudes (V20)"}</h3>
+            ${edition === "VDA20" ? `
+              <div style="display:flex;align-items:center;gap:6px">
+                <span class="muted" style="font-size:0.76rem">Camino:</span>
+                <select id="sheet-road-select" style="background:var(--bg-input);border:1px solid var(--border-gold);color:var(--text);border-radius:6px;padding:3px 8px;font-size:0.8rem">
+                  ${VDA20_ROADS.map((r) => `<option value="${escapeHtml(r)}" ${traits.road_name === r ? "selected" : ""}>${escapeHtml(r)}</option>`).join("")}
+                </select>
+              </div>` : ""}
           </div>
           <div class="sheet-cols">
             ${V20_VIRTUES.map((v) => `
@@ -102,7 +112,7 @@ export function openCharacterSheetModal(ctx, characterId) {
           <div>
             <div class="badges" style="margin-bottom:4px">
               <span class="badge ${ch.role === "pc" ? "badge-gold" : ch.role === "antagonist" ? "badge-crimson" : "badge-violet"}">${roleLabel(ch.role)}</span>
-              <span class="edition-badge ${edition === "V20" ? "v20" : ""}">${edition}</span>
+              <span class="edition-badge ${editionBadgeClass(edition)}">${editionLabel(edition)}</span>
               ${ch.clan ? `<span class="badge">${escapeHtml(ch.clan)}</span>` : ""}
               ${ch.sect ? `<span class="badge">${escapeHtml(ch.sect)}</span>` : ""}
               ${ch.generation ? `<span class="badge">Gen. ${escapeHtml(ch.generation)}</span>` : ""}
@@ -152,7 +162,7 @@ export function openCharacterSheetModal(ctx, characterId) {
         <!-- Habilidades -->
         <div class="sheet-section">
           <div class="sheet-section-header">
-            <h3>Habilidades (${edition === "V20" ? "30" : "27"})</h3>
+            <h3>Habilidades (${classic ? "30" : "27"})</h3>
             <span class="muted" style="font-size:0.75rem">Autoguardado inmediato en SQLite</span>
           </div>
           <div class="sheet-cols">${skillsHtml}</div>
@@ -276,6 +286,18 @@ export function openCharacterSheetModal(ctx, characterId) {
         difficulty: edition === "V5" ? 3 : 6,
         label,
       });
+    });
+
+    // Selector de Camino (VDA20)
+    root.querySelector("#sheet-road-select")?.addEventListener("change", async (e) => {
+      try {
+        const updated = await ctx.api.patchTraits(ch.id, { road_name: e.target.value });
+        updateLocalChar(updated);
+        ctx.renderActiveView();
+        ctx.showToast(`Camino actualizado: ${e.target.value}`, "success");
+      } catch (err) {
+        ctx.showToast(err.message, "error");
+      }
     });
 
     // Añadir especialidad

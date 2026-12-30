@@ -21,8 +21,66 @@ export const SCENE_TYPES = [
 ];
 export const SCENE_STATUSES = ["Planeada", "En curso", "Completada", "Descartada"];
 
+// ---------------------------------------------------------------------------
+// Helpers de edición (V5, V20, VDA20 = Edad Oscura 20.º Aniversario)
+// ---------------------------------------------------------------------------
+
+export function isClassicEdition(edition) {
+  return edition === "V20" || edition === "VDA20";
+}
+
+export function editionLabel(edition) {
+  if (edition === "VDA20") return "Edad Oscura V20";
+  if (edition === "V20") return "V20";
+  return "V5";
+}
+
+export function editionBadgeClass(edition) {
+  if (edition === "VDA20") return "vda20";
+  if (edition === "V20") return "v20";
+  return "";
+}
+
+export const VDA20_CLANS = [
+  "Assamita", "Brujah", "Capadocio", "Gangrel", "Lasombra", "Malkavian",
+  "Nosferatu", "Ravnos", "Salubri", "Seguidores de Set", "Toreador",
+  "Tremere", "Tzimisce", "Ventrue",
+  "Baali", "Gárgola", "Kiasyd", "Lamia", "Lhiannan", "Nagaraja", "Verdadero Brujah",
+  "Caitiff", "Ghoul", "Mortal / Inquisición",
+];
+
+export const VDA20_SECTS = [
+  "Altos Clanes", "Bajos Clanes", "Guerra de los Príncipes", "Feudo Local",
+  "Cortes del Amor", "Feudos de la Cruz Negra", "Herejía Cainita",
+  "Inconnu", "Orden de la Rosa Amarga", "Inquisición / Iglesia",
+  "Independiente", "Mortal",
+];
+
+export const VDA20_ROADS = [
+  "Camino de la Humanidad",
+  "Camino del Cielo",
+  "Camino de los Reyes",
+  "Camino de la Bestia",
+  "Camino del Pecado",
+  "Camino de los Huesos",
+  "Camino de la Sangre",
+  "Camino de la Noche",
+  "Camino de la Paradoja",
+  "Camino de la Metamorfosis",
+  "Camino de la Serpiente",
+  "Camino del Diablo",
+];
+
+export function getClansForEdition(edition) {
+  return edition === "VDA20" ? VDA20_CLANS : CLANS;
+}
+
+export function getSectsForEdition(edition) {
+  return edition === "VDA20" ? VDA20_SECTS : SECTS;
+}
+
 export const KP_CATEGORIES = [
-  "Punto Clave", "Pista", "Secreto", "Ruptura de Mascarada", "Prestación", "Profecía / Visión", "Objeto",
+  "Punto Clave", "Pista", "Secreto", "Ruptura de Mascarada", "Silencio de la Sangre", "Prestación", "Profecía / Visión", "Objeto",
 ];
 export const KP_VISIBILITY = ["Oculto", "Sospechado", "Revelado"];
 export const KP_IMPORTANCE = ["Baja", "Media", "Alta", "Crítica"];
@@ -122,6 +180,40 @@ export const V20_SKILLS = [
   },
 ];
 
+export const VDA20_SKILLS = [
+  {
+    group: "Talentos",
+    items: [
+      "Alerta", "Atletismo", "Consciencia", "Empatía", "Expresión",
+      "Intimidación", "Latrocinio", "Liderazgo", "Pelea", "Subterfugio",
+    ],
+  },
+  {
+    group: "Técnicas",
+    items: [
+      "Armas Cuerpo a Cuerpo", "Arquería", "Artesanía", "Comercio", "Etiqueta",
+      "Interpretación", "Montar", "Sigilo", "Supervivencia", "Trato con Animales",
+    ],
+  },
+  {
+    group: "Conocimientos",
+    items: [
+      "Academicismo", "Enigmas", "Investigación", "Leyes", "Medicina",
+      "Ocultismo", "Política", "Sabiduría Popular", "Senescal", "Teología",
+    ],
+  },
+];
+
+export function getAttributesForEdition(edition) {
+  return isClassicEdition(edition) ? V20_ATTRIBUTES : V5_ATTRIBUTES;
+}
+
+export function getSkillsForEdition(edition) {
+  if (edition === "VDA20") return VDA20_SKILLS;
+  if (edition === "V20") return V20_SKILLS;
+  return V5_SKILLS;
+}
+
 export const V20_VIRTUES = ["Conciencia / Convicción", "Autocontrol / Instinto", "Coraje"];
 
 function _normKey(str) {
@@ -139,15 +231,17 @@ export function normalizeTraits(rawTraits, edition = "V5") {
   let virtues = {};
   let specialties = [];
   let merits_flaws = "";
+  let road_name = edition === "VDA20" ? "Camino de la Humanidad" : "";
 
   // Retrocompatibilidad con formato plano antiguo { "Fuerza": 2, ... }
-  const isStructured = ("attributes" in src) || ("skills" in src) || ("virtues" in src) || ("specialties" in src) || ("merits_flaws" in src);
+  const isStructured = ("attributes" in src) || ("skills" in src) || ("virtues" in src) || ("specialties" in src) || ("merits_flaws" in src) || ("road_name" in src);
   if (isStructured) {
     attributes = { ...(src.attributes || {}) };
     skills = { ...(src.skills || {}) };
     virtues = { ...(src.virtues || {}) };
     specialties = Array.isArray(src.specialties) ? src.specialties.map((s) => ({ skill: s.skill || "", name: s.name || "" })) : [];
     merits_flaws = String(src.merits_flaws || "");
+    if (src.road_name) road_name = String(src.road_name);
   } else {
     for (const [k, v] of Object.entries(src)) {
       if (typeof v === "number") attributes[k] = v;
@@ -155,25 +249,25 @@ export function normalizeTraits(rawTraits, edition = "V5") {
   }
 
   // Asegurar que todos los atributos base existan (valor por defecto 1 si no están definidos)
-  const attrDefs = edition === "V20" ? V20_ATTRIBUTES : V5_ATTRIBUTES;
+  const attrDefs = getAttributesForEdition(edition);
   for (const col of attrDefs) {
     for (const name of col.items) {
       if (attributes[name] === undefined) attributes[name] = 1;
     }
   }
-  const skillDefs = edition === "V20" ? V20_SKILLS : V5_SKILLS;
+  const skillDefs = getSkillsForEdition(edition);
   for (const col of skillDefs) {
     for (const name of col.items) {
       if (skills[name] === undefined) skills[name] = 0;
     }
   }
-  if (edition === "V20") {
+  if (isClassicEdition(edition)) {
     for (const v of V20_VIRTUES) {
       if (virtues[v] === undefined) virtues[v] = 1;
     }
   }
 
-  return { attributes, skills, virtues, specialties, merits_flaws };
+  return { attributes, skills, virtues, specialties, merits_flaws, road_name };
 }
 
 export function getTraitValue(character, traitName, edition = "V5") {
@@ -182,7 +276,7 @@ export function getTraitValue(character, traitName, edition = "V5") {
 
   // Casos especiales derivados
   if (target === "voluntad") return Number(character.willpower_max) || 0;
-  if (target === "humanidad" || target === "senda") return Number(character.humanity) || 0;
+  if (target === "humanidad" || target === "senda" || target === "camino") return Number(character.humanity) || 0;
   if (target === "potencia de sangre") return Number(character.blood_potency) || 0;
   if (target === "ansia") return Number(character.hunger) || 0;
 
@@ -209,7 +303,7 @@ export function getTraitValue(character, traitName, edition = "V5") {
 
 export function formatCompactAttributes(character, edition = "V5") {
   const traits = normalizeTraits(character.traits, edition);
-  const defs = edition === "V20" ? V20_ATTRIBUTES : V5_ATTRIBUTES;
+  const defs = getAttributesForEdition(edition);
   const abbr = {
     "Fuerza": "FUE", "Destreza": "DES", "Resistencia": "RES",
     "Carisma": "CAR", "Manipulación": "MAN", "Compostura": "COM", "Apariencia": "APA",
@@ -279,13 +373,14 @@ export function statusBadgeClass(status) {
 }
 
 export function renderCharacterTrackers(ch, edition, { compact = false } = {}) {
+  const classic = isClassicEdition(edition);
   const hMax = Math.max(1, ch.health_max || 7);
   const wMax = Math.max(1, ch.willpower_max || 6);
 
-  // Salud: V5 = Agravado (X) + Superficial (/); V20 = Agravado (*) + Letal (X) + Contundente (/)
+  // Salud: V5 = Agravado (X) + Superficial (/); V20/VDA20 = Agravado (*) + Letal (X) + Contundente (/)
   const hAgg = Math.min(hMax, ch.health_aggravated || 0);
   const hSup = Math.min(hMax - hAgg, ch.health_superficial || 0);
-  const hBash = edition === "V20" ? Math.min(hMax - hAgg - hSup, ch.health_bashing || 0) : 0;
+  const hBash = classic ? Math.min(hMax - hAgg - hSup, ch.health_bashing || 0) : 0;
 
   let healthBoxes = "";
   for (let i = 0; i < hMax; i++) {
@@ -293,15 +388,15 @@ export function renderCharacterTrackers(ch, edition, { compact = false } = {}) {
     let sym = "";
     if (i < hAgg) {
       cls = "agg";
-      sym = edition === "V20" ? "*" : "X";
+      sym = classic ? "*" : "X";
     } else if (i < hAgg + hSup) {
       cls = "sup";
-      sym = edition === "V20" ? "X" : "/";
-    } else if (edition === "V20" && i < hAgg + hSup + hBash) {
+      sym = classic ? "X" : "/";
+    } else if (classic && i < hAgg + hSup + hBash) {
       cls = "bash";
       sym = "/";
     }
-    healthBoxes += `<span class="tbox ${cls}" data-tracker-box="health" data-char-id="${ch.id}" title="Clic para ciclar daño de Salud (${edition === "V20" ? "Vacío → / Contundente → X Letal → * Agravado" : "Vacío → / Superficial → X Agravado"})">${sym}</span>`;
+    healthBoxes += `<span class="tbox ${cls}" data-tracker-box="health" data-char-id="${ch.id}" title="Clic para ciclar daño de Salud (${classic ? "Vacío → / Contundente → X Letal → * Agravado" : "Vacío → / Superficial → X Agravado"})">${sym}</span>`;
   }
 
   // Voluntad
@@ -350,11 +445,12 @@ export function renderCharacterTrackers(ch, edition, { compact = false } = {}) {
       </div>`;
   }
 
-  // Humanidad / Manchas
+  // Humanidad / Camino / Manchas
   let humanityRow = "";
   if (!compact) {
     const hum = Math.max(0, Math.min(10, ch.humanity ?? 7));
     const stains = edition === "V5" ? Math.max(0, Math.min(10 - hum, ch.stains || 0)) : 0;
+    const humLabel = edition === "VDA20" ? "Camino" : "Humanidad";
     let humBoxes = "";
     for (let i = 0; i < 10; i++) {
       let cls = "circle";
@@ -365,7 +461,7 @@ export function renderCharacterTrackers(ch, edition, { compact = false } = {}) {
         cls += " stain";
         sym = "/";
       }
-      humBoxes += `<span class="tbox ${cls}" data-tracker-set="humanity" data-value="${i + 1}" data-char-id="${ch.id}" title="Humanidad ${i + 1}">${sym}</span>`;
+      humBoxes += `<span class="tbox ${cls}" data-tracker-set="humanity" data-value="${i + 1}" data-char-id="${ch.id}" title="${humLabel} ${i + 1}">${sym}</span>`;
     }
     const stainsCtrl = edition === "V5"
       ? `<span class="tracker-mini-controls" style="margin-left:4px">
@@ -376,7 +472,7 @@ export function renderCharacterTrackers(ch, edition, { compact = false } = {}) {
       : "";
     humanityRow = `
       <div class="tracker-row">
-        <span class="tracker-label">Humanidad</span>
+        <span class="tracker-label">${humLabel}</span>
         <div class="tracker-boxes">${humBoxes}${stainsCtrl}</div>
       </div>`;
   }

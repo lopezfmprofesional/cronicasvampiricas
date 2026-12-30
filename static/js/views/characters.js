@@ -2,11 +2,14 @@
 
 import { getEdition, getCharacters } from "../state.js";
 import {
-  CLANS,
-  SECTS,
   THREAT_LEVELS,
   CHARACTER_STATUSES,
   V20_BLOOD_BY_GEN,
+  VDA20_ROADS,
+  isClassicEdition,
+  getClansForEdition,
+  getSectsForEdition,
+  normalizeTraits,
   escapeHtml,
   formatDots,
   roleLabel,
@@ -200,6 +203,7 @@ function renderCharCard(ch, edition, hideSecrets) {
 
   const isAntag = ch.role === "antagonist";
   const attrStrip = formatCompactAttributes(ch, edition);
+  const roadName = edition === "VDA20" ? normalizeTraits(ch.traits, edition).road_name : "";
 
   return `
     <article class="card ${isAntag ? "card-crimson" : ""}">
@@ -235,6 +239,7 @@ function renderCharCard(ch, edition, hideSecrets) {
           ? `<span class="badge mono">PS: ${ch.blood_potency ?? 1}</span>
              ${ch.predator_type ? `<span class="badge">${escapeHtml(ch.predator_type)}</span>` : ""}`
           : `${ch.nature_demeanor ? `<span class="badge">${escapeHtml(ch.nature_demeanor)}</span>` : ""}`}
+        ${roadName ? `<span class="badge badge-gold">${escapeHtml(roadName)}</span>` : ""}
         <span class="badge mono">Reserva: ${ch.quick_pool || 5}d10</span>
         ${edition === "V5" && ch.role !== "pc" ? `<span class="badge mono">Dif. gral: ${ch.general_difficulty || 3}</span>` : ""}
       </div>
@@ -259,6 +264,9 @@ function renderCharCard(ch, edition, hideSecrets) {
 
 export function openCharacterModal(ctx, existing = null, defaultRole = "pc") {
   const edition = getEdition();
+  const classic = isClassicEdition(edition);
+  const clansList = getClansForEdition(edition);
+  const sectsList = getSectsForEdition(edition);
   const isEdit = Boolean(existing);
   const ch = existing || {
     role: defaultRole,
@@ -266,7 +274,7 @@ export function openCharacterModal(ctx, existing = null, defaultRole = "pc") {
     alias: "",
     player_name: "",
     clan: "",
-    sect: "Camarilla",
+    sect: edition === "VDA20" ? "Altos Clanes" : "Camarilla",
     generation: edition === "V5" ? "13.ª" : "12.ª",
     predator_type: "",
     concept: "",
@@ -284,11 +292,12 @@ export function openCharacterModal(ctx, existing = null, defaultRole = "pc") {
     willpower_aggravated: 0,
     hunger: 1,
     blood_potency: 1,
-    blood_pool: 10,
-    blood_pool_max: edition === "V20" ? 11 : 10,
+    blood_pool: classic ? 11 : 10,
+    blood_pool_max: classic ? 11 : 10,
     humanity: 7,
     stains: 0,
     disciplines: [],
+    traits: edition === "VDA20" ? { road_name: "Camino de la Humanidad" } : {},
     ambition_desire: "",
     touchstones: "",
     quick_pool: defaultRole === "antagonist" ? 7 : 5,
@@ -297,6 +306,7 @@ export function openCharacterModal(ctx, existing = null, defaultRole = "pc") {
     notes: "",
     secret_notes: "",
   };
+  const currentRoad = edition === "VDA20" ? normalizeTraits(ch.traits, edition).road_name : "";
 
   let discRows = Array.isArray(ch.disciplines) ? ch.disciplines.map((d) => ({ ...d })) : [];
 
@@ -350,12 +360,12 @@ export function openCharacterModal(ctx, existing = null, defaultRole = "pc") {
       <div class="field">
         <label for="f-clan">Clan / Facción</label>
         <input id="f-clan" list="clans-dl" value="${escapeHtml(ch.clan)}" />
-        <datalist id="clans-dl">${CLANS.map((c) => `<option value="${c}">`).join("")}</datalist>
+        <datalist id="clans-dl">${clansList.map((c) => `<option value="${c}">`).join("")}</datalist>
       </div>
       <div class="field">
-        <label for="f-sect">Secta</label>
+        <label for="f-sect">${edition === "VDA20" ? "Corte / Facción" : "Secta"}</label>
         <input id="f-sect" list="sects-dl" value="${escapeHtml(ch.sect)}" />
-        <datalist id="sects-dl">${SECTS.map((s) => `<option value="${s}">`).join("")}</datalist>
+        <datalist id="sects-dl">${sectsList.map((s) => `<option value="${s}">`).join("")}</datalist>
       </div>
       <div class="field">
         <label for="f-gen">Generación</label>
@@ -422,9 +432,16 @@ export function openCharacterModal(ctx, existing = null, defaultRole = "pc") {
         </div>
       `}
       <div class="field">
-        <label for="f-hum">Humanidad / Senda (0–10)</label>
+        <label for="f-hum">${edition === "VDA20" ? "Puntuación de Camino (0–10)" : "Humanidad / Senda (0–10)"}</label>
         <input id="f-hum" type="number" min="0" max="10" value="${ch.humanity ?? 7}" />
       </div>
+      ${edition === "VDA20" ? `
+        <div class="field">
+          <label for="f-road">Camino (Edad Oscura)</label>
+          <select id="f-road">
+            ${VDA20_ROADS.map((r) => `<option value="${escapeHtml(r)}" ${currentRoad === r ? "selected" : ""}>${escapeHtml(r)}</option>`).join("")}
+          </select>
+        </div>` : ""}
       <div class="field">
         <label for="f-qpool">Reserva rápida de dados (d10)</label>
         <input id="f-qpool" type="number" min="1" max="30" value="${ch.quick_pool || 5}" />
@@ -482,8 +499,8 @@ export function openCharacterModal(ctx, existing = null, defaultRole = "pc") {
         });
         root.querySelector("#btn-cancel-char").addEventListener("click", ctx.closeModal);
 
-        // Sugerir reserva máxima V20 al cambiar generación
-        if (edition === "V20") {
+        // Sugerir reserva máxima V20/VDA20 al cambiar generación
+        if (classic) {
           root.querySelector("#f-gen").addEventListener("change", (e) => {
             const suggested = V20_BLOOD_BY_GEN[e.target.value];
             if (suggested) root.querySelector("#f-bpoolmax").value = suggested;
@@ -533,12 +550,19 @@ export function openCharacterModal(ctx, existing = null, defaultRole = "pc") {
           }
 
           try {
+            let savedChar = null;
             if (isEdit) {
-              await ctx.api.updateCharacter(ch.id, payload);
+              savedChar = await ctx.api.updateCharacter(ch.id, payload);
               ctx.showToast("Ficha actualizada.", "success");
             } else {
-              await ctx.api.createCharacter(ctx.state.activeChronicleId, payload);
+              savedChar = await ctx.api.createCharacter(ctx.state.activeChronicleId, payload);
               ctx.showToast("Ficha creada.", "success");
+            }
+            if (edition === "VDA20" && savedChar) {
+              const roadVal = root.querySelector("#f-road")?.value;
+              if (roadVal) {
+                await ctx.api.patchTraits(savedChar.id, { road_name: roadVal });
+              }
             }
             ctx.closeModal();
             await ctx.reloadOverview();

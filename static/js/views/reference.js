@@ -2,7 +2,7 @@
 
 import { getEdition, getCharacters } from "../state.js";
 import { ACTION_CATEGORIES, ACTION_ROLLS, DISCIPLINES_SUMMARY } from "../reference_data.js";
-import { escapeHtml, getTraitValue } from "../utils.js";
+import { escapeHtml, getTraitValue, isClassicEdition, editionLabel } from "../utils.js";
 
 const refState = {
   tab: "actions", // "actions" | "disciplines"
@@ -46,10 +46,13 @@ export function renderReferenceView(container, ctx) {
   let contentHtml = "";
 
   if (refState.tab === "actions") {
+    const classic = isClassicEdition(edition);
     const items = ACTION_ROLLS.filter((a) => {
+      if (Array.isArray(a.editions) && !a.editions.includes(edition)) return false;
       if (refState.category && a.category !== refState.category) return false;
       if (q) {
-        const info = edition === "V20" ? a.v20 : a.v5;
+        const info = edition === "VDA20" ? (a.vda20 || a.v20) : edition === "V20" ? a.v20 : a.v5;
+        if (!info) return false;
         const hay = _norm(`${a.title} ${a.category} ${a.keywords} ${info.poolText} ${info.note || ""}`);
         if (!hay.includes(q)) return false;
       }
@@ -62,7 +65,7 @@ export function renderReferenceView(container, ctx) {
       contentHtml = `
         <div class="grid-cards">
           ${items.map((a) => {
-            const info = edition === "V20" ? a.v20 : a.v5;
+            const info = edition === "VDA20" ? (a.vda20 || a.v20) : edition === "V20" ? a.v20 : a.v5;
             const calc = calcPool(selectedChar, info.attr, info.skill, edition);
             return `
               <article class="card ref-card">
@@ -75,7 +78,7 @@ export function renderReferenceView(container, ctx) {
                     class="btn btn-xs btn-crimson"
                     data-ref-roll-title="${escapeHtml(a.title)}"
                     data-ref-roll-pool="${calc ? calc.total : (selectedChar?.quick_pool || 5)}"
-                    data-ref-roll-diff="${edition === "V20" ? (info.difficulty || 6) : 3}"
+                    data-ref-roll-diff="${classic ? (info.difficulty || 6) : 3}"
                     title="Abrir lanzador de dados"
                   >⚄ Tirar</button>
                 </div>
@@ -142,7 +145,7 @@ export function renderReferenceView(container, ctx) {
                           ${calc ? `<div class="ref-calc-mini mono">${escapeHtml(calc.text)}</div>` : ""}
                         </td>
                         <td style="text-align:right">
-                          ${hasRoll ? `<button class="btn btn-xs btn-crimson" data-ref-roll-title="${escapeHtml(d.name)}: ${escapeHtml(p.name)}" data-ref-roll-pool="${calc ? calc.total : (selectedChar?.quick_pool || 5)}" data-ref-roll-diff="${edition === "V20" ? 6 : 3}" title="Lanzar">⚄</button>` : ""}
+                          ${hasRoll ? `<button class="btn btn-xs btn-crimson" data-ref-roll-title="${escapeHtml(d.name)}: ${escapeHtml(p.name)}" data-ref-roll-pool="${calc ? calc.total : (selectedChar?.quick_pool || 5)}" data-ref-roll-diff="${isClassicEdition(edition) ? 6 : 3}" title="Lanzar">⚄</button>` : ""}
                         </td>
                       </tr>`;
                   }).join("")}
@@ -158,7 +161,7 @@ export function renderReferenceView(container, ctx) {
   container.innerHTML = `
     <div class="view-header">
       <div>
-        <h1>Referencia de Tiradas y Disciplinas (${edition})</h1>
+        <h1>Referencia de Tiradas y Disciplinas (${editionLabel(edition)})</h1>
         <div class="view-header-sub">Consulta rápida en mesa: qué se tira en cada acción y resumen conciso de cada Disciplina.</div>
       </div>
       <div class="dice-mode-tabs" style="margin:0">
@@ -234,7 +237,7 @@ export function renderReferenceView(container, ctx) {
   container.querySelectorAll("[data-ref-roll-title]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const pool = Math.max(1, Number(btn.dataset.refRollPool) || 5);
-      const diff = Number(btn.dataset.refRollDiff) || (edition === "V20" ? 6 : 3);
+      const diff = Number(btn.dataset.refRollDiff) || (isClassicEdition(edition) ? 6 : 3);
       ctx.openDiceDrawer({
         mode: edition === "V5" ? "v5_pool" : "v20_pool",
         characterId: selectedChar ? String(selectedChar.id) : "",

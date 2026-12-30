@@ -262,8 +262,10 @@ def roll_v20_pool(
     auto_successes: int = 0,
     explode_tens: bool = False,
     rng: Any = None,
+    edition: str = "V20",
 ) -> dict[str, Any]:
-    """Ejecuta una tirada clásica V20 (dificultad 2–10, 1s restan, posible Fracaso)."""
+    """Ejecuta una tirada clásica V20 / Edad Oscura V20 (dificultad 2–10, 1s restan, posible Fracaso)."""
+    ed_tag = "VDA20" if str(edition).upper() == "VDA20" else "V20"
     pool_val = _validate_int(pool, "La reserva de dados", 1, 50)
     diff_val = _validate_int(difficulty, "La dificultad", 2, 10)
     auto_val = _validate_int(auto_successes, "Los éxitos automáticos", 0, 20)
@@ -315,7 +317,7 @@ def roll_v20_pool(
 
     return {
         "mode": "v20_pool",
-        "edition": "V20",
+        "edition": ed_tag,
         "pool": pool_val,
         "difficulty": diff_val,
         "specialty": bool(specialty),
@@ -340,8 +342,9 @@ def roll_v20_virtue(
     pool: int,
     difficulty: int = 6,
     rng: Any = None,
+    edition: str = "V20",
 ) -> dict[str, Any]:
-    """Ejecuta una tirada de Virtud / Frenesí / Rötschreck en V20."""
+    """Ejecuta una tirada de Virtud / Camino / Frenesí / Rötschreck en V20 o VDA20."""
     result = roll_v20_pool(
         pool=pool,
         difficulty=difficulty,
@@ -349,6 +352,7 @@ def roll_v20_virtue(
         auto_successes=0,
         explode_tens=False,
         rng=rng,
+        edition=edition,
     )
     result["mode"] = "v20_virtue"
     if result["outcome"] == "botch":

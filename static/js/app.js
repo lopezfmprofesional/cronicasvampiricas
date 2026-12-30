@@ -2,7 +2,7 @@
 
 import { api } from "./api.js";
 import { state, getEdition, getCharacters, getScenes, getKeyPoints } from "./state.js";
-import { escapeHtml } from "./utils.js";
+import { escapeHtml, editionLabel, editionBadgeClass } from "./utils.js";
 import { renderDashboard } from "./views/dashboard.js";
 import { renderCharactersView } from "./views/characters.js";
 import { renderScenesView } from "./views/scenes.js";
@@ -70,7 +70,7 @@ export function closeDiceDrawer() {
 
 export function refreshDiceDrawer() {
   const sub = document.getElementById("drawer-edition-sub");
-  if (sub) sub.textContent = `Reglas ${getEdition()}`;
+  if (sub) sub.textContent = `Reglas ${editionLabel(getEdition())}`;
   const body = document.getElementById("dice-drawer-body");
   if (body && state.diceDrawerOpen) {
     renderDiceDrawer(body, ctx);
@@ -145,8 +145,9 @@ function renderChronicleSelector() {
     )
     .join("");
   const ed = getEdition();
-  badge.textContent = ed;
-  badge.className = `edition-badge ${ed === "V20" ? "v20" : ""}`;
+  badge.textContent = ed === "VDA20" ? "VDA20" : ed;
+  badge.title = editionLabel(ed);
+  badge.className = `edition-badge ${editionBadgeClass(ed)}`;
 }
 
 function updateBadges() {
@@ -171,7 +172,7 @@ export function renderActiveView() {
     container.innerHTML = `
       <div class="empty-state">
         <h3>Aún no hay ninguna crónica abierta</h3>
-        <p>Crea tu primera crónica en V5 o V20, o importa un respaldo JSON.</p>
+        <p>Crea tu primera crónica en V5, V20 o Edad Oscura V20, o importa un respaldo JSON.</p>
         <button class="btn btn-crimson" id="empty-new-chronicle">+ Crear primera crónica</button>
       </div>`;
     container.querySelector("#empty-new-chronicle")?.addEventListener("click", () => openChronicleModal());
@@ -341,6 +342,7 @@ export function openChronicleModal(chronicle = null) {
         <select id="ch-edition">
           <option value="V5" ${ch.edition === "V5" ? "selected" : ""}>V5 — 5.ª Edición (Ansia, Crítico Sangriento)</option>
           <option value="V20" ${ch.edition === "V20" ? "selected" : ""}>V20 — Clásica (Dificultad 2–10, Reserva de Sangre)</option>
+          <option value="VDA20" ${ch.edition === "VDA20" ? "selected" : ""}>VDA20 — Edad Oscura 20.º Aniversario (Medieval, Caminos, Altos/Bajos Clanes)</option>
         </select>
       </div>
       <div class="field">

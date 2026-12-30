@@ -1,6 +1,6 @@
-# Noctis Codex — Seguidor de Campaña para Vampiro: la Mascarada (V5 / V20)
+# Noctis Codex — Seguidor de Campaña para Vampiro: la Mascarada (V5 / V20 / Edad Oscura V20)
 
-Aplicación web local pensada para **Narradores (Storytellers)** de *Vampiro: la Mascarada*, compatible con **5.ª Edición (V5)** y **20.º Aniversario (V20)** seleccionable por crónica.
+Aplicación web local pensada para **Narradores (Storytellers)** de *Vampiro: la Mascarada* y *Vampiro: Edad Oscura*, compatible con **5.ª Edición (V5)**, **20.º Aniversario (V20)** y **Edad Oscura 20.º Aniversario (VDA20)** seleccionable por crónica.
 
 Funciona completamente en local con **Python 3 (solo librería estándar)** y almacenamiento automático en **SQLite**, sin instalaciones adicionales ni conexión a internet.
 
@@ -58,13 +58,14 @@ Al arrancar por primera vez se crea una crónica de ejemplo en español (*«Madr
 - **Remordimiento:** mínimo `1d10`; con al menos un `6+` se limpian las Manchas.
 - **Frenesí:** tirada sin dados de Ansia.
 
-### V20 (Clásica / 20.º Aniversario)
+### V20 / Edad Oscura V20 (20.º Aniversario)
 - **Tirada clásica:** dificultad variable (`2–10`). Cada `1` resta 1 éxito.
   - **Fracaso (Botch):** sin éxitos brutos ni éxitos automáticos y al menos un `1` (muestra severidad `×N`).
   - **Especialidad:** cada `10` vale 2 éxitos (o activa la regla opcional de **10s explosivos**).
   - **Éxitos automáticos:** útil al gastar Fuerza de Voluntad.
   - Clasificación clásica de éxito: *Marginal, Moderado, Completo, Excepcional, Fenomenal*.
-- **Tirada de Virtud / Frenesí / Rötschreck.**
+- **Edad Oscura V20 (`VDA20`):** incluye los 14 Altos y Bajos Clanes + líneas de sangre medievales, facciones/cortes medievales, los **12 Caminos**, hoja completa con las **30 habilidades medievales** (*Arquería, Montar, Comercio, Senescal, Teología, Sabiduría Popular…*), acciones medievales y resumen breve de **20 Disciplinas** (incluyendo *Mortis*, *Valeren*, *Koldunismo* y *Daimoinon*).
+- **Tirada de Virtud / Camino / Frenesí / Rötschreck.**
 
 ## Ejecutar las pruebas automatizadas
 

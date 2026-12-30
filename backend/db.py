@@ -79,7 +79,7 @@ SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS chronicles (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     title TEXT NOT NULL,
-    edition TEXT NOT NULL CHECK (edition IN ('V5', 'V20')),
+    edition TEXT NOT NULL CHECK (edition IN ('V5', 'V20', 'VDA20')),
     setting TEXT NOT NULL DEFAULT '',
     synopsis TEXT NOT NULL DEFAULT '',
     tenets TEXT NOT NULL DEFAULT '',
@@ -295,10 +295,58 @@ def serialize_roll(row: sqlite3.Row) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+def _migrate_db(conn: sqlite3.Connection) -> None:
+    """Migra bases existentes para admitir la edición VDA20 en chronicles."""
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'chronicles'"
+    ).fetchone()
+    if not row or not row[0]:
+        return
+    table_sql = row[0]
+    if "VDA20" in table_sql:
+        return
+
+    # PRAGMA foreign_keys debe cambiarse fuera de una transacción activa.
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys = OFF;")
+    try:
+        conn.execute(
+            """
+            CREATE TABLE chronicles_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                edition TEXT NOT NULL CHECK (edition IN ('V5', 'V20', 'VDA20')),
+                setting TEXT NOT NULL DEFAULT '',
+                synopsis TEXT NOT NULL DEFAULT '',
+                tenets TEXT NOT NULL DEFAULT '',
+                current_session INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO chronicles_new (id, title, edition, setting, synopsis, tenets, current_session, created_at, updated_at)
+            SELECT id, title, edition, setting, synopsis, tenets, current_session, created_at, updated_at
+            FROM chronicles
+            """
+        )
+        conn.execute("DROP TABLE chronicles")
+        conn.execute("ALTER TABLE chronicles_new RENAME TO chronicles")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON;")
+
+
 def init_db(db_path: Path | str = DEFAULT_DB_PATH, seed_demo: bool = True) -> None:
     with get_connection(db_path) as conn:
         conn.executescript(SCHEMA_SQL)
         conn.commit()
+        _migrate_db(conn)
         if seed_demo:
             count = conn.execute("SELECT COUNT(*) FROM chronicles").fetchone()[0]
             if count == 0:
@@ -1047,13 +1095,16 @@ def get_chronicle(db_path: Path | str, chronicle_id: int) -> dict[str, Any] | No
         return serialize_chronicle(row) if row else None
 
 
+VALID_EDITIONS = ("V5", "V20", "VDA20")
+
+
 def create_chronicle(db_path: Path | str, payload: dict[str, Any]) -> dict[str, Any]:
     title = str(payload.get("title", "")).strip()
     if not title:
         raise ValueError("El título de la crónica es obligatorio.")
     edition = str(payload.get("edition", "V5")).upper()
-    if edition not in ("V5", "V20"):
-        raise ValueError("La edición debe ser 'V5' o 'V20'.")
+    if edition not in VALID_EDITIONS:
+        raise ValueError("La edición debe ser 'V5', 'V20' o 'VDA20'.")
     now = _now_iso()
     with get_connection(db_path) as conn:
         cur = conn.execute(
@@ -1086,8 +1137,8 @@ def update_chronicle(db_path: Path | str, chronicle_id: int, payload: dict[str, 
         if not title:
             raise ValueError("El título de la crónica es obligatorio.")
         edition = str(payload.get("edition", existing["edition"])).upper()
-        if edition not in ("V5", "V20"):
-            raise ValueError("La edición debe ser 'V5' o 'V20'.")
+        if edition not in VALID_EDITIONS:
+            raise ValueError("La edición debe ser 'V5', 'V20' o 'VDA20'.")
         now = _now_iso()
         conn.execute(
             """
@@ -1422,7 +1473,7 @@ def patch_character_traits(
     if not isinstance(payload, dict):
         raise ValueError("El cuerpo de traits debe ser un objeto JSON.")
 
-    allowed_keys = {"attributes", "skills", "specialties", "virtues", "merits_flaws"}
+    allowed_keys = {"attributes", "skills", "specialties", "virtues", "merits_flaws", "road_name"}
     if "traits" in payload and isinstance(payload["traits"], dict):
         incoming = payload["traits"]
     else:
@@ -1487,6 +1538,9 @@ def patch_character_traits(
 
         if "merits_flaws" in incoming:
             current["merits_flaws"] = str(incoming["merits_flaws"] or "").strip()
+
+        if "road_name" in incoming:
+            current["road_name"] = str(incoming["road_name"] or "").strip()
 
         conn.execute(
             "UPDATE characters SET traits_json = ?, updated_at = ? WHERE id = ?",
@@ -2017,8 +2071,8 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
     if not title:
         raise ValueError("La crónica importada no tiene título.")
     edition = str(ch_data.get("edition", "V5")).upper()
-    if edition not in ("V5", "V20"):
-        raise ValueError("La edición de la crónica debe ser 'V5' o 'V20'.")
+    if edition not in VALID_EDITIONS:
+        raise ValueError("La edición de la crónica debe ser 'V5', 'V20' o 'VDA20'.")
 
     now = _now_iso()
     with get_connection(db_path) as conn:

@@ -265,17 +265,21 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                         difficulty=body.get("difficulty", 2),
                     )
                 elif mode == "v20_pool":
+                    classic_ed = "VDA20" if chronicle["edition"] == "VDA20" else "V20"
                     result = dice.roll_v20_pool(
                         pool=body.get("pool", 1),
                         difficulty=body.get("difficulty", 6),
                         specialty=bool(body.get("specialty", False)),
                         auto_successes=body.get("auto_successes", 0),
                         explode_tens=bool(body.get("explode_tens", False)),
+                        edition=classic_ed,
                     )
                 elif mode == "v20_virtue":
+                    classic_ed = "VDA20" if chronicle["edition"] == "VDA20" else "V20"
                     result = dice.roll_v20_virtue(
                         pool=body.get("pool", 1),
                         difficulty=body.get("difficulty", 6),
+                        edition=classic_ed,
                     )
                 else:
                     raise ValueError(f"Modo de tirada desconocido: {mode}")

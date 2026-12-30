@@ -287,6 +287,12 @@ p { margin: 0 0 0.5rem; }
   color: #f3d99d;
 }
 
+.edition-badge.vda20 {
+  border-color: rgba(217, 119, 6, 0.72);
+  background: rgba(146, 64, 14, 0.34);
+  color: #fde68a;
+}
+
 /* Buscador global */
 .search-wrap {
   position: relative;
