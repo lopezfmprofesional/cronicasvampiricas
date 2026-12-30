@@ -14,6 +14,8 @@ import {
   minutesUntilDawn,
   TWILIGHT_LABELS,
   formatSpanishDate,
+  getCharacterAlerts,
+  isClassicEdition,
 } from "./utils.js";
 
 let activeChronicleId = null;
@@ -77,6 +79,187 @@ function populatePlayerSelector(characters) {
   const current = selectedPlayerId;
   sel.innerHTML = `<option value="">Soy espectador / pantalla TV</option>` +
     pcs.map((c) => `<option value="${c.id}" ${String(c.id) === String(current) ? "selected" : ""}>PJ: ${escapeHtml(c.name)}</option>`).join("");
+}
+
+function renderMyTrackersCard(myChar, ed) {
+  const classic = isClassicEdition(ed);
+  const hMax = Math.max(1, Number(myChar.health_max) || 7);
+  const hAgg = Math.min(hMax, Number(myChar.health_aggravated) || 0);
+  const hSup = Math.min(hMax - hAgg, Number(myChar.health_superficial) || 0);
+  const hBash = classic ? Math.min(hMax - hAgg - hSup, Number(myChar.health_bashing) || 0) : 0;
+  const hFree = Math.max(0, hMax - hAgg - hSup - hBash);
+
+  const wMax = Math.max(1, Number(myChar.willpower_max) || 6);
+  const wAgg = Math.min(wMax, Number(myChar.willpower_aggravated) || 0);
+  const wSup = Math.min(wMax - wAgg, Number(myChar.willpower_superficial) || 0);
+  const wAvail = Math.max(0, wMax - wAgg - wSup);
+
+  const alertInfo = getCharacterAlerts(myChar, ed);
+
+  let healthBoxes = "";
+  for (let i = 0; i < hMax; i++) {
+    let cls = "";
+    let sym = "";
+    if (i < hAgg) { cls = "agg"; sym = classic ? "*" : "X"; }
+    else if (i < hAgg + hSup) { cls = "sup"; sym = classic ? "X" : "/"; }
+    else if (classic && i < hAgg + hSup + hBash) { cls = "bash"; sym = "/"; }
+    healthBoxes += `<span class="tbox ${cls}">${sym}</span>`;
+  }
+
+  let wpBoxes = "";
+  for (let i = 0; i < wMax; i++) {
+    let cls = "";
+    let sym = "";
+    if (i < wAgg) { cls = "agg"; sym = "X"; }
+    else if (i < wAgg + wSup) { cls = "sup"; sym = "/"; }
+    wpBoxes += `<span class="tbox ${cls}">${sym}</span>`;
+  }
+
+  let bloodBlock = "";
+  if (ed === "V5") {
+    const hunger = Math.max(0, Math.min(5, Number(myChar.hunger) || 0));
+    let hDots = "";
+    for (let i = 1; i <= 5; i++) {
+      hDots += `<span class="tbox circle ${i <= hunger ? "hunger-on" : ""}" data-mt-set-hunger="${i === hunger ? i - 1 : i}" title="Ansia ${i}">${i <= hunger ? "♦" : ""}</span>`;
+    }
+    bloodBlock = `
+      <div class="mesa-tracker-block">
+        <div class="mesa-tracker-head">
+          <strong>Ansia</strong>
+          <span class="mono ${hunger >= 4 ? "text-crimson" : "text-gold"}">${hunger} / 5</span>
+        </div>
+        <div class="tracker-boxes" style="margin:6px 0 8px">${hDots}</div>
+        <div class="mesa-tracker-btns">
+          <button type="button" class="btn btn-sm" data-mt-action="hunger_down" ${hunger <= 0 ? "disabled" : ""}>−1 Calmar</button>
+          <button type="button" class="btn btn-sm btn-crimson" data-mt-action="hunger_up" ${hunger >= 5 ? "disabled" : ""}>+1 Subir</button>
+        </div>
+      </div>`;
+  } else {
+    const bpMax = Math.max(0, Number(myChar.blood_pool_max) || 0);
+    const bp = Math.max(0, Math.min(bpMax, Number(myChar.blood_pool) || 0));
+    const pct = bpMax > 0 ? Math.round((bp / bpMax) * 100) : 0;
+    bloodBlock = `
+      <div class="mesa-tracker-block">
+        <div class="mesa-tracker-head">
+          <strong>Reserva de Sangre</strong>
+          <span class="mono text-crimson">${bp} / ${bpMax}</span>
+        </div>
+        <div class="blood-bar" style="height:14px;margin:8px 0 10px"><div class="blood-bar-fill" style="width:${pct}%"></div></div>
+        <div class="mesa-tracker-btns">
+          <button type="button" class="btn btn-sm btn-crimson" data-mt-action="blood_down" ${bp <= 0 ? "disabled" : ""}>−1 Gastar</button>
+          <button type="button" class="btn btn-sm btn-gold" data-mt-action="blood_up" ${bp >= bpMax ? "disabled" : ""}>+1 Beber</button>
+        </div>
+      </div>`;
+  }
+
+  return `
+    <section class="card card-crimson mesa-span-2 mesa-my-sheet">
+      <div class="card-header" style="margin-bottom:10px;flex-wrap:wrap;gap:6px">
+        <h2>🩸 Mis Marcadores — ${escapeHtml(myChar.name)}</h2>
+        <div class="badges">
+          ${alertInfo.alerts.map((a) => `<span class="badge badge-${a.level}">${escapeHtml(a.text)}</span>`).join("")}
+        </div>
+      </div>
+      <div class="mesa-trackers-grid">
+        ${bloodBlock}
+
+        <div class="mesa-tracker-block">
+          <div class="mesa-tracker-head">
+            <strong>Fuerza de Voluntad</strong>
+            <span class="mono text-gold">Disp. ${wAvail} / ${wMax}</span>
+          </div>
+          <div class="tracker-boxes" style="margin:6px 0 8px">${wpBoxes}</div>
+          <div class="mesa-tracker-btns">
+            <button type="button" class="btn btn-sm btn-gold" data-mt-action="wp_spend">−1 Gastar (/)</button>
+            <button type="button" class="btn btn-sm" data-mt-action="wp_recover" ${wSup + wAgg <= 0 ? "disabled" : ""}>+1 Recuperar</button>
+            <button type="button" class="btn btn-sm btn-crimson" data-mt-action="wp_agg">+1 Agrav. (X)</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-mt-action="wp_reset" ${wSup + wAgg <= 0 ? "disabled" : ""}>↺ Limpiar</button>
+          </div>
+        </div>
+
+        <div class="mesa-tracker-block">
+          <div class="mesa-tracker-head">
+            <strong>Salud y Heridas</strong>
+            <span class="mono ${hFree <= 1 ? "text-crimson" : "text-gold"}">Sano ${hFree} / ${hMax}</span>
+          </div>
+          <div class="tracker-boxes" style="margin:6px 0 8px">${healthBoxes}</div>
+          <div class="mesa-tracker-btns">
+            ${classic
+              ? `<button type="button" class="btn btn-sm" data-mt-action="hp_bash">+1 Contund. (/)</button>
+                 <button type="button" class="btn btn-sm btn-crimson" data-mt-action="hp_sup">+1 Letal (X)</button>
+                 <button type="button" class="btn btn-sm btn-danger" data-mt-action="hp_agg">+1 Agrav. (*)</button>`
+              : `<button type="button" class="btn btn-sm" data-mt-action="hp_sup">+1 Superf. (/)</button>
+                 <button type="button" class="btn btn-sm btn-danger" data-mt-action="hp_agg">+1 Agrav. (X)</button>`}
+            <button type="button" class="btn btn-sm btn-gold" data-mt-action="hp_heal" ${hBash + hSup + hAgg <= 0 ? "disabled" : ""}>Curar (−1)</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-mt-action="hp_reset" ${hBash + hSup + hAgg <= 0 ? "disabled" : ""}>↺ Todo</button>
+          </div>
+        </div>
+      </div>
+    </section>`;
+}
+
+function computeTrackerPatch(myChar, ed, action) {
+  const classic = isClassicEdition(ed);
+  const hMax = Math.max(1, Number(myChar.health_max) || 7);
+  let hAgg = Math.min(hMax, Number(myChar.health_aggravated) || 0);
+  let hSup = Math.min(hMax - hAgg, Number(myChar.health_superficial) || 0);
+  let hBash = classic ? Math.min(hMax - hAgg - hSup, Number(myChar.health_bashing) || 0) : 0;
+
+  const wMax = Math.max(1, Number(myChar.willpower_max) || 6);
+  let wAgg = Math.min(wMax, Number(myChar.willpower_aggravated) || 0);
+  let wSup = Math.min(wMax - wAgg, Number(myChar.willpower_superficial) || 0);
+
+  const hunger = Math.max(0, Math.min(5, Number(myChar.hunger) || 0));
+  const bpMax = Math.max(0, Number(myChar.blood_pool_max) || 0);
+  const bp = Math.max(0, Math.min(bpMax, Number(myChar.blood_pool) || 0));
+
+  switch (action) {
+    case "hunger_up":
+      return { hunger: Math.min(5, hunger + 1) };
+    case "hunger_down":
+      return { hunger: Math.max(0, hunger - 1) };
+    case "blood_up":
+      return { blood_pool: Math.min(bpMax, bp + 1) };
+    case "blood_down":
+      return { blood_pool: Math.max(0, bp - 1) };
+    case "wp_spend":
+      if (wAgg + wSup < wMax) wSup += 1;
+      return { willpower_superficial: wSup, willpower_aggravated: wAgg };
+    case "wp_recover":
+      if (wSup > 0) wSup -= 1;
+      else if (wAgg > 0) wAgg -= 1;
+      return { willpower_superficial: wSup, willpower_aggravated: wAgg };
+    case "wp_agg":
+      if (wAgg + wSup < wMax) wAgg += 1;
+      else if (wSup > 0) { wSup -= 1; wAgg += 1; }
+      return { willpower_superficial: wSup, willpower_aggravated: wAgg };
+    case "wp_reset":
+      return { willpower_superficial: 0, willpower_aggravated: 0 };
+    case "hp_bash":
+      if (hAgg + hSup + hBash < hMax) hBash += 1;
+      else if (hBash > 0) { hBash -= 1; hSup += 1; }
+      else if (hSup > 0) { hSup -= 1; hAgg += 1; }
+      return { health_bashing: hBash, health_superficial: hSup, health_aggravated: hAgg };
+    case "hp_sup":
+      if (hAgg + hSup + hBash < hMax) hSup += 1;
+      else if (classic && hBash > 0) { hBash -= 1; hSup += 1; }
+      else if (hSup > 0) { hSup -= 1; hAgg += 1; }
+      return { health_bashing: hBash, health_superficial: hSup, health_aggravated: hAgg };
+    case "hp_agg":
+      if (hAgg + hSup + hBash < hMax) hAgg += 1;
+      else if (classic && hBash > 0) { hBash -= 1; hAgg += 1; }
+      else if (hSup > 0) { hSup -= 1; hAgg += 1; }
+      return { health_bashing: hBash, health_superficial: hSup, health_aggravated: hAgg };
+    case "hp_heal":
+      if (classic && hBash > 0) hBash -= 1;
+      else if (hSup > 0) hSup -= 1;
+      else if (hAgg > 0) hAgg -= 1;
+      return { health_bashing: hBash, health_superficial: hSup, health_aggravated: hAgg };
+    case "hp_reset":
+      return { health_bashing: 0, health_superficial: 0, health_aggravated: 0 };
+    default:
+      return null;
+  }
 }
 
 function renderTable(data) {
@@ -170,6 +353,7 @@ function renderTable(data) {
           ${ed === "V5"
             ? `<span class="badge badge-crimson mono">Ansia ${c.hunger ?? 0}</span>`
             : `<span class="badge badge-crimson mono">Sangre ${c.blood_pool ?? 0}/${c.blood_pool_max ?? 10}</span>`}
+          <span class="badge badge-gold mono">Vol ${Math.max(0, (c.willpower_max || 6) - (c.willpower_aggravated || 0) - (c.willpower_superficial || 0))}/${c.willpower_max || 6}</span>
           <span class="badge mono">Salud ${Math.max(0, (c.health_max || 7) - (c.health_aggravated || 0) - (c.health_superficial || 0) - (c.health_bashing || 0))}/${c.health_max || 7}</span>
         </div>
       </div>
@@ -217,7 +401,9 @@ function renderTable(data) {
     : "";
 
   const root = document.getElementById("mesa-root");
+  const myTrackersHtml = myChar ? renderMyTrackersCard(myChar, ed) : "";
   root.innerHTML = `
+    ${myTrackersHtml}
     ${whispersHtml}
     ${handoutsHtml}
 
@@ -277,6 +463,28 @@ function renderTable(data) {
       <div class="grid-2">${kpsHtml}</div>
     </section>
   `;
+
+  // Botones táctiles de Sangre/Ansia, Voluntad y Heridas del PJ activo
+  if (myChar) {
+    const applyPatch = async (patch) => {
+      if (!patch) return;
+      try {
+        await api.patchPublicTrackers(activeChronicleId, myChar.id, patch);
+        await refresh();
+      } catch (err) {
+        alert(err.message);
+      }
+    };
+    root.querySelectorAll("[data-mt-set-hunger]").forEach((dot) => {
+      dot.addEventListener("click", () => applyPatch({ hunger: Number(dot.dataset.mtSetHunger) }));
+    });
+    root.querySelectorAll("[data-mt-action]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const patch = computeTrackerPatch(myChar, ed, btn.dataset.mtAction);
+        applyPatch(patch);
+      });
+    });
+  }
 
   root.querySelector("#mesa-roll-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();

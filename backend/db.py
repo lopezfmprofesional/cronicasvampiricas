@@ -1975,6 +1975,90 @@ TRACKER_LIMITS: dict[str, tuple[int, int]] = {
     "stains": (0, 10),
 }
 
+PUBLIC_TRACKER_FIELDS: tuple[str, ...] = (
+    "health_superficial",
+    "health_aggravated",
+    "health_bashing",
+    "willpower_superficial",
+    "willpower_aggravated",
+    "hunger",
+    "blood_pool",
+)
+
+
+def patch_public_pc_trackers(
+    db_path: Path | str,
+    chronicle_id: int,
+    character_id: int,
+    payload: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Permite a un jugador en /mesa editar solo sus marcadores operativos (sin secretos)."""
+    filtered = {k: payload[k] for k in PUBLIC_TRACKER_FIELDS if k in payload}
+    if not filtered:
+        raise ValueError("No se proporcionaron marcadores permitidos (sangre, ansia, voluntad o heridas).")
+
+    with get_connection(db_path) as conn:
+        existing = conn.execute(
+            "SELECT * FROM characters WHERE id = ? AND chronicle_id = ?",
+            (character_id, chronicle_id),
+        ).fetchone()
+        if not existing:
+            return None
+        if existing["role"] != "pc" or bool(existing["is_secret"]):
+            raise PermissionError("Solo los personajes jugadores visibles pueden editar sus marcadores desde /mesa.")
+
+        hmax = max(1, int(existing["health_max"] or 7))
+        wmax = max(1, int(existing["willpower_max"] or 6))
+        bp_max = max(0, int(existing["blood_pool_max"] or 0))
+
+        h_agg = int(existing["health_aggravated"] or 0)
+        h_sup = int(existing["health_superficial"] or 0)
+        h_bash = int(existing["health_bashing"] or 0)
+        w_agg = int(existing["willpower_aggravated"] or 0)
+        w_sup = int(existing["willpower_superficial"] or 0)
+        hunger = int(existing["hunger"] or 0)
+        blood_pool = int(existing["blood_pool"] or 0)
+
+        if "health_aggravated" in filtered:
+            h_agg = max(0, min(hmax, _to_int(filtered["health_aggravated"], h_agg)))
+        if "health_superficial" in filtered:
+            h_sup = max(0, min(hmax, _to_int(filtered["health_superficial"], h_sup)))
+        if "health_bashing" in filtered:
+            h_bash = max(0, min(hmax, _to_int(filtered["health_bashing"], h_bash)))
+        # Clampear salud respetando prioridad: agravado > letal/superficial > contundente
+        h_sup = min(h_sup, max(0, hmax - h_agg))
+        h_bash = min(h_bash, max(0, hmax - h_agg - h_sup))
+
+        if "willpower_aggravated" in filtered:
+            w_agg = max(0, min(wmax, _to_int(filtered["willpower_aggravated"], w_agg)))
+        if "willpower_superficial" in filtered:
+            w_sup = max(0, min(wmax, _to_int(filtered["willpower_superficial"], w_sup)))
+        w_sup = min(w_sup, max(0, wmax - w_agg))
+
+        if "hunger" in filtered:
+            hunger = max(0, min(5, _to_int(filtered["hunger"], hunger)))
+        if "blood_pool" in filtered:
+            blood_pool = max(0, min(bp_max, _to_int(filtered["blood_pool"], blood_pool)))
+
+        now = _now_iso()
+        conn.execute(
+            """
+            UPDATE characters
+            SET health_superficial = ?, health_aggravated = ?, health_bashing = ?,
+                willpower_superficial = ?, willpower_aggravated = ?,
+                hunger = ?, blood_pool = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (h_sup, h_agg, h_bash, w_sup, w_agg, hunger, blood_pool, now, character_id),
+        )
+        _touch_chronicle(conn, chronicle_id)
+        row = conn.execute("SELECT * FROM characters WHERE id = ?", (character_id,)).fetchone()
+        conn.commit()
+        clean = serialize_character(row)
+        clean.pop("secret_notes", None)
+        clean.pop("is_secret", None)
+        return clean
+
 
 def patch_character_trackers(
     db_path: Path | str,

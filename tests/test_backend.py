@@ -888,6 +888,71 @@ class TestDatabaseAndAPI(unittest.TestCase):
         self.assertEqual(st, 400)
         self.assertIn("error", err)
 
+    def test_public_pc_trackers_update_and_security(self):
+        # Crónica V20 con PJ visible, PJ oculto y Antagonista
+        st, _, ch = self._req("POST", "/api/chronicles", {"title": "Mesa Móvil V20", "edition": "V20"})
+        self.assertEqual(st, 201)
+        cid = ch["id"]
+
+        st, _, pc = self._req("POST", f"/api/chronicles/{cid}/characters", {
+            "role": "pc", "name": "Lucía Móvil", "health_max": 7, "willpower_max": 8,
+            "blood_pool": 10, "blood_pool_max": 12, "secret_notes": "SECRETO_NO_EXPONER",
+        })
+        self.assertEqual(st, 201)
+        st, _, hidden_pc = self._req("POST", f"/api/chronicles/{cid}/characters", {
+            "role": "pc", "name": "PJ Oculto", "is_secret": True,
+        })
+        self.assertEqual(st, 201)
+        st, _, antag = self._req("POST", f"/api/chronicles/{cid}/characters", {
+            "role": "antagonist", "name": "Cazador", "is_secret": False,
+        })
+        self.assertEqual(st, 201)
+
+        # Actualización válida de sangre, voluntad y heridas con clamping
+        st, _, up = self._req("PATCH", f"/api/public/chronicles/{cid}/characters/{pc['id']}/trackers", {
+            "blood_pool": 99,  # se clampea a blood_pool_max=12
+            "willpower_superficial": 3,
+            "health_aggravated": 2,
+            "health_superficial": 3,
+            "health_bashing": 5,  # se clampea a 7 - 2 - 3 = 2
+            "secret_notes": "INTENTO_MALICIOSO",
+        })
+        self.assertEqual(st, 200)
+        self.assertEqual(up["blood_pool"], 12)
+        self.assertEqual(up["willpower_superficial"], 3)
+        self.assertEqual(up["health_aggravated"], 2)
+        self.assertEqual(up["health_superficial"], 3)
+        self.assertEqual(up["health_bashing"], 2)
+        self.assertNotIn("secret_notes", up)
+        self.assertNotIn("is_secret", up)
+
+        # Crónica V5 (Ansia)
+        st, _, ch5 = self._req("POST", "/api/chronicles", {"title": "Mesa Móvil V5", "edition": "V5"})
+        self.assertEqual(st, 201)
+        st, _, pc5 = self._req("POST", f"/api/chronicles/{ch5['id']}/characters", {
+            "role": "pc", "name": "Mateo Móvil", "hunger": 1, "health_max": 6, "willpower_max": 6,
+        })
+        self.assertEqual(st, 201)
+        st, _, up5 = self._req("PATCH", f"/api/public/chronicles/{ch5['id']}/characters/{pc5['id']}/trackers", {
+            "hunger": 4, "health_superficial": 2, "willpower_superficial": 1,
+        })
+        self.assertEqual(st, 200)
+        self.assertEqual(up5["hunger"], 4)
+        self.assertEqual(up5["health_superficial"], 2)
+        self.assertEqual(up5["willpower_superficial"], 1)
+
+        # Rechazo 403 sobre PJ oculto y sobre antagonista
+        st, _, _ = self._req("PATCH", f"/api/public/chronicles/{cid}/characters/{hidden_pc['id']}/trackers", {"blood_pool": 5})
+        self.assertEqual(st, 403)
+        st, _, _ = self._req("PATCH", f"/api/public/chronicles/{cid}/characters/{antag['id']}/trackers", {"blood_pool": 5})
+        self.assertEqual(st, 403)
+
+        # Rechazo 400 al intentar modificar campos estructurales no permitidos
+        st, _, _ = self._req("PATCH", f"/api/public/chronicles/{cid}/characters/{pc['id']}/trackers", {
+            "willpower_max": 10, "health_max": 15, "blood_potency": 5,
+        })
+        self.assertEqual(st, 400)
+
 
 class TestQRCode(unittest.TestCase):
     def test_rs_syndrome_zero(self):

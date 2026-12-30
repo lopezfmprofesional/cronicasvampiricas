@@ -107,6 +107,8 @@ export const api = {
       : `/api/public/chronicles/${cid}/table`),
   createPublicRoll: (cid, payload) =>
     request(`/api/public/chronicles/${cid}/rolls`, { method: "POST", body: payload }),
+  patchPublicTrackers: (cid, charId, payload) =>
+    request(`/api/public/chronicles/${cid}/characters/${charId}/trackers`, { method: "PATCH", body: payload }),
 
   // Códice / Wiki / Handouts
   createCodex: (cid, payload) => request(`/api/chronicles/${cid}/codex`, { method: "POST", body: payload }),

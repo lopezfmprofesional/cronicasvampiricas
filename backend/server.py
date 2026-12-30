@@ -776,6 +776,8 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                     return
 
             self._send_error_json("Endpoint no encontrado.", HTTPStatus.NOT_FOUND)
+        except PermissionError as exc:
+            self._send_error_json(str(exc), HTTPStatus.FORBIDDEN)
         except ValueError as exc:
             self._send_error_json(str(exc), HTTPStatus.BAD_REQUEST)
         except Exception as exc:  # pragma: no cover
@@ -785,12 +787,25 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         try:
             body = self._read_json_body()
+            m = re.fullmatch(r"/api/public/chronicles/(\d+)/characters/(\d+)/trackers", path)
+            if m:
+                cid = int(m.group(1))
+                char_id = int(m.group(2))
+                updated = db.patch_public_pc_trackers(self.db_path, cid, char_id, body)
+                if not updated:
+                    self._send_error_json("Personaje no encontrado en esta crónica.", HTTPStatus.NOT_FOUND)
+                    return
+                EVENT_HUB.publish(cid, "trackers")
+                self._send_json(updated)
+                return
+
             m = re.fullmatch(r"/api/characters/(\d+)/trackers", path)
             if m:
                 updated = db.patch_character_trackers(self.db_path, int(m.group(1)), body)
                 if not updated:
                     self._send_error_json("Personaje no encontrado.", HTTPStatus.NOT_FOUND)
                     return
+                EVENT_HUB.publish(updated.get("chronicle_id"), "trackers")
                 self._send_json(updated)
                 return
 
@@ -840,6 +855,8 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 return
 
             self._send_error_json("Endpoint no encontrado.", HTTPStatus.NOT_FOUND)
+        except PermissionError as exc:
+            self._send_error_json(str(exc), HTTPStatus.FORBIDDEN)
         except ValueError as exc:
             self._send_error_json(str(exc), HTTPStatus.BAD_REQUEST)
         except Exception as exc:  # pragma: no cover

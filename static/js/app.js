@@ -126,6 +126,28 @@ export async function loadChronicles(preferredId = null) {
   await selectChronicle(targetId);
 }
 
+let narratorEvtSource = null;
+
+function connectNarratorStream(chronicleId) {
+  if (narratorEvtSource) {
+    narratorEvtSource.close();
+    narratorEvtSource = null;
+  }
+  if (!chronicleId || typeof EventSource === "undefined") return;
+  narratorEvtSource = new EventSource(`/api/public/chronicles/${chronicleId}/stream`);
+  narratorEvtSource.addEventListener("update", async () => {
+    if (state.activeChronicleId !== Number(chronicleId)) return;
+    try {
+      await reloadOverview();
+      const modalOpen = !document.getElementById("modal-backdrop")?.classList.contains("hidden");
+      if (!modalOpen) renderActiveView();
+      if (state.diceDrawerOpen) refreshDiceDrawer();
+    } catch {
+      // Ignorar fallos transitorios durante reconexión
+    }
+  });
+}
+
 export async function selectChronicle(chronicleId) {
   state.activeChronicleId = Number(chronicleId);
   localStorage.setItem("vtm_active_chronicle_id", String(state.activeChronicleId));
@@ -140,6 +162,7 @@ export async function selectChronicle(chronicleId) {
   renderChronicleSelector();
   renderActiveView();
   if (state.diceDrawerOpen) refreshDiceDrawer();
+  connectNarratorStream(state.activeChronicleId);
 }
 
 export async function reloadOverview() {
