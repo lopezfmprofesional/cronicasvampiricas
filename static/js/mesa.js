@@ -1,4 +1,4 @@
-// Vista pública de solo lectura para jugadores (/mesa) — sin notas secretas
+// Vista pública de mesa en tiempo real (SSE) con Handouts, Susurros y Tirador de jugadores
 
 import { api } from "./api.js";
 import {
@@ -15,19 +15,20 @@ import {
 } from "./utils.js";
 
 let activeChronicleId = null;
+let selectedPlayerId = localStorage.getItem("vtm_mesa_player_id") || "";
 let liveEnabled = true;
-let timerId = null;
+let evtSource = null;
+let fallbackTimer = null;
+let lastData = null;
 
 function renderPublicGraph(characters, relationships) {
   if (!characters.length) return `<p class="muted">Sin personajes públicos todavía.</p>`;
   const charMap = new Map(characters.map((c) => [c.id, c]));
   const viewW = 900;
-  const viewH = 460;
+  const viewH = 440;
 
   const defs = characters.filter((c) => c.portrait_url).map((c) => `
-    <clipPath id="mesa-clip-${c.id}">
-      <circle cx="0" cy="0" r="22" />
-    </clipPath>`).join("");
+    <clipPath id="mesa-clip-${c.id}"><circle cx="0" cy="0" r="22" /></clipPath>`).join("");
 
   const edges = relationships.map((r) => {
     const s = charMap.get(r.source_id);
@@ -67,8 +68,18 @@ function renderPublicGraph(characters, relationships) {
     </svg>`;
 }
 
+function populatePlayerSelector(characters) {
+  const sel = document.getElementById("mesa-player-select");
+  if (!sel) return;
+  const pcs = characters.filter((c) => c.role === "pc");
+  const current = selectedPlayerId;
+  sel.innerHTML = `<option value="">Soy espectador / pantalla TV</option>` +
+    pcs.map((c) => `<option value="${c.id}" ${String(c.id) === String(current) ? "selected" : ""}>PJ: ${escapeHtml(c.name)}</option>`).join("");
+}
+
 function renderTable(data) {
-  const { chronicle, characters, scenes, key_points, clocks, relationships, rolls, domains, map_pins } = data;
+  lastData = data;
+  const { chronicle, characters, scenes, key_points, clocks, relationships, rolls, domains, map_pins, handouts, whispers } = data;
   const ed = chronicle.edition || "V5";
 
   document.getElementById("mesa-title").textContent = chronicle.title;
@@ -85,8 +96,62 @@ function renderTable(data) {
     nc.classList.toggle("dawn-warning", warn || left < 0);
   }
 
+  populatePlayerSelector(characters);
+
   const pcs = characters.filter((c) => c.role === "pc");
+  const myChar = pcs.find((c) => String(c.id) === String(selectedPlayerId)) || null;
   const activeScene = scenes.find((s) => s.status === "En curso") || scenes.find((s) => s.status === "Planeada") || null;
+
+  const handoutsHtml = (handouts || []).length ? `
+    <section class="card card-gold mesa-span-2">
+      <h2 style="margin-bottom:10px">📜 Documentos y Handouts proyectados</h2>
+      <div class="grid-2">
+        ${handouts.map((h) => `
+          <article class="handout-card">
+            <h3>${escapeHtml(h.title)}</h3>
+            ${h.image_url ? `<img src="${escapeHtml(h.image_url)}" alt="${escapeHtml(h.title)}" style="max-width:100%;max-height:260px;object-fit:contain;border-radius:6px;margin:8px 0" />` : ""}
+            <div style="white-space:pre-line;font-size:0.94rem;font-family:var(--font-serif)">${escapeHtml(h.content)}</div>
+          </article>`).join("")}
+      </div>
+    </section>` : "";
+
+  const whispersHtml = myChar ? `
+    <section class="card card-crimson mesa-span-2">
+      <h2 style="margin-bottom:8px">💬 Susurros privados para ${escapeHtml(myChar.name)}</h2>
+      ${(whispers || []).length ? whispers.map((w) => `
+        <div class="whisper-bubble">
+          <div style="display:flex;justify-content:space-between;font-size:0.75rem;color:var(--gold);margin-bottom:2px">
+            <strong>${escapeHtml(w.sender_label)}</strong>
+            <span class="mono">${formatTimeShort(w.created_at)}</span>
+          </div>
+          <div style="white-space:pre-line">${escapeHtml(w.message)}</div>
+        </div>`).join("") : `<p class="muted" style="font-size:0.84rem">Sin mensajes privados por ahora.</p>`}
+    </section>` : "";
+
+  const playerRollerHtml = myChar ? `
+    <section class="card card-gold">
+      <h2 style="margin-bottom:8px">⚄ Lanzar dados como ${escapeHtml(myChar.name)}</h2>
+      <form id="mesa-roll-form" class="form-grid" style="grid-template-columns:repeat(3,1fr)">
+        <div class="field" style="grid-column:1 / -1">
+          <label>Acción</label>
+          <input id="mr-label" placeholder="Ej: Destreza + Sigilo" />
+        </div>
+        <div class="field">
+          <label>Reserva (d10)</label>
+          <input id="mr-pool" type="number" min="1" max="30" value="${myChar.quick_pool || 5}" />
+        </div>
+        ${ed === "V5" ? `
+          <div class="field"><label>Ansia</label><input id="mr-hunger" type="number" min="0" max="5" value="${myChar.hunger ?? 1}" /></div>
+          <div class="field"><label>Dificultad</label><input id="mr-diff" type="number" min="0" max="20" value="3" /></div>
+        ` : `
+          <div class="field"><label>Dificultad (2–10)</label><input id="mr-diff" type="number" min="2" max="10" value="6" /></div>
+          <div class="field" style="justify-content:flex-end"><label class="checkbox-row"><input id="mr-spec" type="checkbox" /><span>Espec.</span></label></div>
+        `}
+        <div class="field" style="grid-column:1 / -1;align-items:flex-end">
+          <button type="submit" class="btn btn-crimson">⚄ Tirar para la mesa</button>
+        </div>
+      </form>
+    </section>` : "";
 
   const pcsHtml = pcs.map((c) => `
     <div class="mesa-pc-card">
@@ -125,7 +190,7 @@ function renderTable(data) {
       <div class="soft" style="font-size:0.82rem">${escapeHtml(kp.description || "")}</div>
     </div>`).join("") || `<p class="muted">Aún no hay pistas reveladas.</p>`;
 
-  const rollsHtml = rolls.slice(0, 6).map((rl) => {
+  const rollsHtml = rolls.slice(0, 8).map((rl) => {
     const res = rl.result || {};
     return `
       <div class="roll-history-item">
@@ -146,7 +211,11 @@ function renderTable(data) {
         `<span class="badge badge-gold">${escapeHtml(d.name)} · ${escapeHtml(d.masquerade_status)}</span>`).join("")}</div>`
     : "";
 
-  document.getElementById("mesa-root").innerHTML = `
+  const root = document.getElementById("mesa-root");
+  root.innerHTML = `
+    ${whispersHtml}
+    ${handoutsHtml}
+
     <section class="card card-crimson mesa-span-2">
       <div class="card-header">
         <h2>Escena actual</h2>
@@ -171,6 +240,13 @@ function renderTable(data) {
       <div style="display:flex;flex-direction:column;gap:10px">${clocksHtml}</div>
     </section>
 
+    ${playerRollerHtml}
+
+    <section class="card ${myChar ? "" : "mesa-span-2"}">
+      <h2 style="margin-bottom:10px">Tiradas públicas</h2>
+      ${rollsHtml}
+    </section>
+
     <section class="card mesa-span-2">
       <h2 style="margin-bottom:10px">Mapa público de relaciones</h2>
       ${renderPublicGraph(characters, relationships)}
@@ -191,25 +267,58 @@ function renderTable(data) {
         </div>
       </section>` : ""}
 
-    <section class="card">
+    <section class="card mesa-span-2">
       <h2 style="margin-bottom:10px">Pistas y puntos conocidos</h2>
-      <div style="display:flex;flex-direction:column;gap:8px">${kpsHtml}</div>
-    </section>
-
-    <section class="card">
-      <h2 style="margin-bottom:10px">Tiradas públicas</h2>
-      ${rollsHtml}
+      <div class="grid-2">${kpsHtml}</div>
     </section>
   `;
+
+  root.querySelector("#mesa-roll-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = {
+      mode: ed === "V5" ? "v5_pool" : "v20_pool",
+      character_id: myChar.id,
+      label: root.querySelector("#mr-label").value.trim(),
+      pool: Number(root.querySelector("#mr-pool").value) || 1,
+      difficulty: Number(root.querySelector("#mr-diff").value) || (ed === "V5" ? 3 : 6),
+    };
+    if (ed === "V5") payload.hunger = Number(root.querySelector("#mr-hunger").value) || 0;
+    else payload.specialty = Boolean(root.querySelector("#mr-spec")?.checked);
+    try {
+      await api.createPublicRoll(activeChronicleId, payload);
+      await refresh();
+    } catch (err) {
+      alert(err.message);
+    }
+  });
 }
 
 async function refresh() {
   if (!activeChronicleId) return;
   try {
-    const data = await api.getPublicTable(activeChronicleId);
+    const data = await api.getPublicTable(activeChronicleId, selectedPlayerId);
     renderTable(data);
   } catch (err) {
     document.getElementById("mesa-root").innerHTML = `<div class="empty-state"><h3>Error al cargar mesa</h3><p>${escapeHtml(err.message)}</p></div>`;
+  }
+}
+
+function connectStream() {
+  if (evtSource) { evtSource.close(); evtSource = null; }
+  if (fallbackTimer) { clearInterval(fallbackTimer); fallbackTimer = null; }
+  if (!liveEnabled || !activeChronicleId) return;
+
+  if (typeof EventSource !== "undefined") {
+    evtSource = new EventSource(`/api/public/chronicles/${activeChronicleId}/stream`);
+    evtSource.addEventListener("update", () => refresh());
+    evtSource.onerror = () => {
+      // Fallback suave si el navegador no mantiene SSE
+      if (!fallbackTimer && liveEnabled) {
+        fallbackTimer = setInterval(() => { if (liveEnabled) refresh(); }, 4000);
+      }
+    };
+  } else {
+    fallbackTimer = setInterval(() => { if (liveEnabled) refresh(); }, 3500);
   }
 }
 
@@ -236,22 +345,26 @@ async function init() {
   sel.addEventListener("change", (e) => {
     activeChronicleId = Number(e.target.value);
     refresh();
+    connectStream();
+  });
+
+  document.getElementById("mesa-player-select").addEventListener("change", (e) => {
+    selectedPlayerId = e.target.value;
+    localStorage.setItem("vtm_mesa_player_id", selectedPlayerId);
+    refresh();
   });
 
   const liveBtn = document.getElementById("mesa-toggle-live");
-  const startTimer = () => {
-    if (timerId) clearInterval(timerId);
-    timerId = setInterval(() => { if (liveEnabled) refresh(); }, 3000);
-  };
   liveBtn.addEventListener("click", () => {
     liveEnabled = !liveEnabled;
-    liveBtn.textContent = liveEnabled ? "● En vivo (3s)" : "❚❚ Pausado";
+    liveBtn.textContent = liveEnabled ? "● SSE en vivo" : "❚❚ Pausado";
     liveBtn.classList.toggle("btn-gold", !liveEnabled);
-    if (liveEnabled) refresh();
+    if (liveEnabled) { refresh(); connectStream(); }
+    else { if (evtSource) { evtSource.close(); evtSource = null; } if (fallbackTimer) { clearInterval(fallbackTimer); fallbackTimer = null; } }
   });
 
   await refresh();
-  startTimer();
+  connectStream();
 }
 
 init();

@@ -1966,6 +1966,79 @@ kbd {
 }
 
 /* --------------------------------------------------------------------------
+   Códice/Wiki, Handouts, Susurros y Barra de Audio ambiental
+   -------------------------------------------------------------------------- */
+.wiki-link {
+  background: rgba(200, 160, 85, 0.14);
+  border: 1px solid rgba(200, 160, 85, 0.4);
+  color: #f3d99d;
+  border-radius: 4px;
+  padding: 0 5px;
+  font: inherit;
+  cursor: pointer;
+}
+.wiki-link:hover { background: rgba(200, 160, 85, 0.28); }
+.wiki-link.unresolved { opacity: 0.6; cursor: default; border-style: dashed; }
+
+.wiki-tag {
+  background: rgba(124, 92, 191, 0.2);
+  border: 1px solid rgba(167, 139, 250, 0.4);
+  color: #ddd6fe;
+  border-radius: 99px;
+  padding: 1px 7px;
+  font-size: 0.74rem;
+  font-family: var(--font-mono);
+  cursor: pointer;
+}
+.wiki-tag:hover { background: rgba(124, 92, 191, 0.36); }
+
+.handout-card {
+  background: linear-gradient(180deg, #211a14 0%, #15100c 100%);
+  border: 1px solid var(--border-gold);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+}
+
+.whisper-bubble {
+  padding: 9px 12px;
+  margin-bottom: 8px;
+  border-radius: var(--radius-sm);
+  background: rgba(185, 28, 46, 0.18);
+  border-left: 3px solid var(--crimson-bright);
+  font-size: 0.9rem;
+}
+
+.audio-bar {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: rgba(13, 10, 18, 0.96);
+  backdrop-filter: blur(10px);
+  border-top: 1px solid var(--border-gold);
+  padding: 8px 18px;
+  z-index: 90;
+  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.55);
+}
+
+.audio-bar-inner {
+  max-width: 1480px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.audio-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* --------------------------------------------------------------------------
    Responsivo
    -------------------------------------------------------------------------- */
 @media (max-width: 1120px) {

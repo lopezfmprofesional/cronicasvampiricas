@@ -12,15 +12,18 @@
 <body class="mesa-body">
   <header class="mesa-header">
     <div>
-      <div class="mesa-brand">Noctis Codex · Vista de Mesa (solo lectura)</div>
+      <div class="mesa-brand">Noctis Codex · Mesa en vivo (solo lectura + dados jugador)</div>
       <h1 id="mesa-title">Cargando crónica…</h1>
       <div class="hero-meta" id="mesa-setting"></div>
     </div>
     <div class="mesa-controls">
       <span class="btn btn-sm night-clock-pill" id="mesa-night-clock">☽ Noche 1 · 22:00</span>
       <span class="edition-badge" id="mesa-edition">—</span>
+      <select id="mesa-player-select" title="Identifícate para recibir susurros privados y tirar dados">
+        <option value="">Soy espectador / pantalla TV</option>
+      </select>
       <select id="mesa-chronicle-select" aria-label="Elegir crónica"></select>
-      <button class="btn btn-sm" id="mesa-toggle-live">● En vivo (3s)</button>
+      <button class="btn btn-sm" id="mesa-toggle-live">● SSE en vivo</button>
     </div>
   </header>
 

@@ -215,6 +215,9 @@ class TestDatabaseAndAPI(unittest.TestCase):
             "/manifest.json",
             "/sw.js",
             "/icon.svg",
+            "/js/audio_bar.js",
+            "/js/views/wizard.js",
+            "/js/views/codex.js",
         ]:
             st, h, content = self._req("GET", asset)
             self.assertEqual(st, 200, f"Fallo cargando {asset}")
@@ -615,6 +618,85 @@ class TestDatabaseAndAPI(unittest.TestCase):
         self.assertTrue(any(t["name"] == "Guardia del Puente" for t in tpls["templates"]))
         st, _, _ = self._req("DELETE", f"/api/templates/{tpl['id']}")
         self.assertEqual(st, 200)
+
+    def test_sse_codex_whispers_bonds_seeds_audio_docker_and_js_imports(self):
+        import re as _re
+
+        # 1. Semilla opcional Toledo 1242 (VDA20)
+        st, _, da = self._req("POST", "/api/chronicles", {
+            "title": "Toledo Test", "edition": "VDA20", "seed_template": "toledo_vda20",
+        })
+        self.assertEqual(st, 201)
+        cid = da["id"]
+        st, _, ov = self._req("GET", f"/api/chronicles/{cid}/overview")
+        self.assertEqual(st, 200)
+        self.assertEqual(len(ov["characters"]), 6)
+        self.assertEqual(len(ov["codex_entries"]), 1)
+        self.assertEqual(len(ov["blood_bonds"]), 1)
+        pc_id = next(c["id"] for c in ov["characters"] if c["role"] == "pc")
+
+        # 2. Códice/Handout, Susurro privado y filtrado /mesa
+        st, _, cx = self._req("POST", f"/api/chronicles/{cid}/codex", {
+            "title": "Pergamino secreto", "category": "Handout", "content": "Texto", "show_on_mesa": True, "is_secret": True,
+        })
+        self.assertEqual(st, 201)
+        st, _, wh = self._req("POST", f"/api/chronicles/{cid}/whispers", {
+            "target_character_id": pc_id, "sender_label": "Auspex", "message": "Sientes frío en la nuca.",
+        })
+        self.assertEqual(st, 201)
+
+        st, _, pub_other = self._req("GET", f"/api/public/chronicles/{cid}/table")
+        self.assertEqual(len(pub_other["handouts"]), 1)  # solo la carta pública, no la secreta
+        self.assertEqual(len(pub_other["whispers"]), 0)
+
+        st, _, pub_pc = self._req("GET", f"/api/public/chronicles/{cid}/table?character_id={pc_id}")
+        self.assertEqual(len(pub_pc["whispers"]), 1)
+        self.assertEqual(pub_pc["whispers"][0]["message"], "Sientes frío en la nuca.")
+
+        # 3. Tirada pública desde /mesa
+        st, _, pr = self._req("POST", f"/api/public/chronicles/{cid}/rolls", {
+            "mode": "v20_pool", "character_id": pc_id, "pool": 5, "difficulty": 6, "label": "Tirada jugador",
+        })
+        self.assertEqual(st, 201)
+        self.assertEqual(pr["edition"], "VDA20")
+        self.assertFalse(pr["is_secret"])
+
+        # 4. Stream SSE en modo once=1 (no bloquea shutdown)
+        with urllib.request.urlopen(f"{self.base_url}/api/public/chronicles/{cid}/stream?once=1", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn("text/event-stream", resp.headers.get("Content-Type", "").lower())
+            body = resp.read().decode("utf-8")
+            self.assertIn("event: ready", body)
+
+        # 5. Audio local GET /api/audio
+        st, _, aud = self._req("GET", "/api/audio")
+        self.assertEqual(st, 200)
+        self.assertIsInstance(aud["tracks"], list)
+
+        # 6. Semilla Sevilla 1998 (V20)
+        st, _, sev = self._req("POST", "/api/chronicles", {
+            "title": "Sevilla Test", "edition": "V20", "seed_template": "sevilla_v20",
+        })
+        self.assertEqual(st, 201)
+        st, _, sev_ov = self._req("GET", f"/api/chronicles/{sev['id']}/overview")
+        self.assertEqual(len(sev_ov["characters"]), 5)
+
+        # 7. Archivos de despliegue Linux/Docker + LF en instalar_linux.sh
+        root = Path(__file__).resolve().parent.parent
+        self.assertTrue((root / "Dockerfile").exists())
+        self.assertTrue((root / "docker-compose.yml").exists())
+        inst_bytes = (root / "instalar_linux.sh").read_bytes()
+        self.assertTrue(inst_bytes.startswith(b"#!/usr/bin/env bash\n"))
+        self.assertNotIn(b"\r\n", inst_bytes)
+
+        # 8. Integridad automática de imports ES relativos en static/js/
+        js_root = root / "static" / "js"
+        import_re = _re.compile(r'from\s+["\'](\.[^"\']+)["\']')
+        for js_file in js_root.rglob("*.js"):
+            txt = js_file.read_text(encoding="utf-8")
+            for rel in import_re.findall(txt):
+                target = (js_file.parent / rel).resolve()
+                self.assertTrue(target.exists(), f"Import roto en {js_file}: {rel} -> {target}")
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ data/*.db-shm
 data/*.db-journal
 data/backups/
 data/uploads/
+data/audio/
 
 # Cachés de Python
 __pycache__/

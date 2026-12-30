@@ -319,6 +319,54 @@ CREATE TABLE IF NOT EXISTS custom_templates (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS codex_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chronicle_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'Lore',
+    tags TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL DEFAULT '',
+    image_url TEXT NOT NULL DEFAULT '',
+    show_on_mesa INTEGER NOT NULL DEFAULT 0,
+    is_secret INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS whispers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chronicle_id INTEGER NOT NULL,
+    target_character_id INTEGER,
+    target_name TEXT NOT NULL DEFAULT '',
+    sender_label TEXT NOT NULL DEFAULT 'Narrador',
+    message TEXT NOT NULL,
+    is_read INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE,
+    FOREIGN KEY (target_character_id) REFERENCES characters(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS blood_bonds (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chronicle_id INTEGER NOT NULL,
+    thrall_id INTEGER NOT NULL,
+    regnant_id INTEGER NOT NULL,
+    bond_level INTEGER NOT NULL DEFAULT 1,
+    last_sip_date TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    is_secret INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE,
+    FOREIGN KEY (thrall_id) REFERENCES characters(id) ON DELETE CASCADE,
+    FOREIGN KEY (regnant_id) REFERENCES characters(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_codex_chronicle ON codex_entries(chronicle_id);
+CREATE INDEX IF NOT EXISTS idx_whispers_chronicle ON whispers(chronicle_id);
+CREATE INDEX IF NOT EXISTS idx_blood_bonds_chronicle ON blood_bonds(chronicle_id);
+
 CREATE INDEX IF NOT EXISTS idx_characters_chronicle ON characters(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_scenes_chronicle ON scenes(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_keypoints_chronicle ON key_points(chronicle_id);
@@ -410,6 +458,25 @@ def serialize_map_pin(row: sqlite3.Row) -> dict[str, Any]:
 def serialize_custom_template(row: sqlite3.Row) -> dict[str, Any]:
     data = dict(row)
     data["template"] = _parse_json(data.pop("template_json", "{}"), {})
+    return data
+
+
+def serialize_codex_entry(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    data["show_on_mesa"] = bool(data["show_on_mesa"])
+    data["is_secret"] = bool(data["is_secret"])
+    return data
+
+
+def serialize_whisper(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    data["is_read"] = bool(data["is_read"])
+    return data
+
+
+def serialize_blood_bond(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    data["is_secret"] = bool(data["is_secret"])
     return data
 
 
@@ -1383,6 +1450,9 @@ def create_chronicle(db_path: Path | str, payload: dict[str, Any]) -> dict[str, 
             ),
         )
         row = conn.execute("SELECT * FROM chronicles WHERE id = ?", (cur.lastrowid,)).fetchone()
+        seed_template = str(payload.get("seed_template", "")).strip()
+        if seed_template in ("toledo_vda20", "sevilla_v20", "madrid_v5"):
+            _apply_seed_template(conn, cur.lastrowid, seed_template, now)
         conn.commit()
         return serialize_chronicle(row)
 
@@ -1509,6 +1579,27 @@ def get_overview(db_path: Path | str, chronicle_id: int) -> dict[str, Any] | Non
                 (chronicle_id,),
             ).fetchall()
         ]
+        codex_entries = [
+            serialize_codex_entry(r)
+            for r in conn.execute(
+                "SELECT * FROM codex_entries WHERE chronicle_id = ? ORDER BY show_on_mesa DESC, title COLLATE NOCASE ASC",
+                (chronicle_id,),
+            ).fetchall()
+        ]
+        whispers = [
+            serialize_whisper(r)
+            for r in conn.execute(
+                "SELECT * FROM whispers WHERE chronicle_id = ? ORDER BY id DESC LIMIT 100",
+                (chronicle_id,),
+            ).fetchall()
+        ]
+        blood_bonds = [
+            serialize_blood_bond(r)
+            for r in conn.execute(
+                "SELECT * FROM blood_bonds WHERE chronicle_id = ? ORDER BY bond_level DESC, id ASC",
+                (chronicle_id,),
+            ).fetchall()
+        ]
         return {
             "chronicle": serialize_chronicle(ch),
             "characters": characters,
@@ -1521,10 +1612,17 @@ def get_overview(db_path: Path | str, chronicle_id: int) -> dict[str, Any] | Non
             "domains": domains,
             "combat_entries": combat_entries,
             "map_pins": map_pins,
+            "codex_entries": codex_entries,
+            "whispers": whispers,
+            "blood_bonds": blood_bonds,
         }
 
 
-def get_public_table_view(db_path: Path | str, chronicle_id: int) -> dict[str, Any] | None:
+def get_public_table_view(
+    db_path: Path | str,
+    chronicle_id: int,
+    character_id: int | None = None,
+) -> dict[str, Any] | None:
     """Devuelve datos públicos filtrados para la vista de jugadores (/mesa), sin secretos."""
     overview = get_overview(db_path, chronicle_id)
     if not overview:
@@ -1564,6 +1662,22 @@ def get_public_table_view(db_path: Path | str, chronicle_id: int) -> dict[str, A
     visible_rolls = [_strip_secret(rl) for rl in overview["rolls"] if not rl.get("is_secret")][:20]
     visible_domains = [_strip_secret(d) for d in overview["domains"] if not d.get("is_secret")]
     visible_pins = [_strip_secret(p) for p in overview["map_pins"] if not p.get("is_secret")]
+    handouts = [
+        _strip_secret(e)
+        for e in overview["codex_entries"]
+        if e.get("show_on_mesa") and not e.get("is_secret")
+    ]
+    visible_bonds = [
+        _strip_secret(b)
+        for b in overview["blood_bonds"]
+        if not b.get("is_secret") and b["thrall_id"] in visible_char_ids and b["regnant_id"] in visible_char_ids
+    ]
+    player_whispers = []
+    if character_id:
+        player_whispers = [
+            w for w in overview["whispers"]
+            if w.get("target_character_id") == int(character_id)
+        ][:20]
 
     return {
         "chronicle": overview["chronicle"],
@@ -1575,6 +1689,9 @@ def get_public_table_view(db_path: Path | str, chronicle_id: int) -> dict[str, A
         "rolls": visible_rolls,
         "domains": visible_domains,
         "map_pins": visible_pins,
+        "handouts": handouts,
+        "blood_bonds": visible_bonds,
+        "whispers": player_whispers,
     }
 
 
@@ -1823,7 +1940,7 @@ def patch_character_traits(
 
     allowed_keys = {
         "attributes", "skills", "specialties", "virtues", "merits_flaws",
-        "road_name", "gear", "retainers", "xp_total", "xp_spent", "xp_log",
+        "road_name", "court_title", "gear", "retainers", "xp_total", "xp_spent", "xp_log",
     }
     if "traits" in payload and isinstance(payload["traits"], dict):
         incoming = payload["traits"]
@@ -1892,6 +2009,9 @@ def patch_character_traits(
 
         if "road_name" in incoming:
             current["road_name"] = str(incoming["road_name"] or "").strip()
+
+        if "court_title" in incoming:
+            current["court_title"] = str(incoming["court_title"] or "").strip()
 
         if "gear" in incoming and isinstance(incoming["gear"], list):
             current["gear"] = [
@@ -2787,6 +2907,45 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
                 ),
             )
 
+        for entry in bundle.get("codex_entries", []):
+            conn.execute(
+                """INSERT INTO codex_entries (chronicle_id, title, category, tags, content, image_url, show_on_mesa, is_secret, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    new_cid,
+                    str(entry.get("title", "Entrada")).strip() or "Entrada",
+                    str(entry.get("category", "Lore")),
+                    str(entry.get("tags", "")),
+                    str(entry.get("content", "")),
+                    str(entry.get("image_url", "")),
+                    _to_bool(entry.get("show_on_mesa", False)),
+                    _to_bool(entry.get("is_secret", False)),
+                    now,
+                    now,
+                ),
+            )
+
+        for bb in bundle.get("blood_bonds", []):
+            thr = char_map.get(int(bb.get("thrall_id", 0))) if bb.get("thrall_id") is not None else None
+            reg = char_map.get(int(bb.get("regnant_id", 0))) if bb.get("regnant_id") is not None else None
+            if not thr or not reg or thr == reg:
+                continue
+            conn.execute(
+                """INSERT INTO blood_bonds (chronicle_id, thrall_id, regnant_id, bond_level, last_sip_date, notes, is_secret, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    new_cid,
+                    thr,
+                    reg,
+                    max(1, min(3, _to_int(bb.get("bond_level"), 1))),
+                    str(bb.get("last_sip_date", "")),
+                    str(bb.get("notes", "")),
+                    _to_bool(bb.get("is_secret", False)),
+                    now,
+                    now,
+                ),
+            )
+
         row = conn.execute("SELECT * FROM chronicles WHERE id = ?", (new_cid,)).fetchone()
         conn.commit()
         return serialize_chronicle(row)
@@ -3335,3 +3494,288 @@ def delete_custom_template(db_path: Path | str, template_id: int) -> bool:
         cur = conn.execute("DELETE FROM custom_templates WHERE id = ?", (template_id,))
         conn.commit()
         return cur.rowcount > 0
+
+
+# ---------------------------------------------------------------------------
+# Semillas opcionales para nuevas crónicas (VDA20 / V20 / V5)
+# ---------------------------------------------------------------------------
+
+
+def _apply_seed_template(conn: sqlite3.Connection, cid: int, tpl: str, now: str) -> None:
+    if tpl == "toledo_vda20":
+        conn.execute(
+            """UPDATE chronicles SET setting = ?, synopsis = ?, tenets = ?, night_time = '21:30', dawn_time = '06:30' WHERE id = ?""",
+            (
+                "Toledo, 1242 — Corte nocturna entre Altos y Bajos Clanes",
+                "En las noches tras la conquista de Córdoba, el arzobispo sospecha herejía bajo las murallas de Toledo. Una reliquia robada enfrenta a Lasombra, Ventrue y Capadocios.",
+                "1. Respeta el Silencio de la Sangre ante los mortales.\n2. Honra la hospitalidad de tu señor feudal.\n3. Guarda tu Camino frente a la Bestia.",
+                cid,
+            ),
+        )
+        seeds = [
+            ("pc", "Fray Gonzalo de Toledo", "El Cronista Pálido", "Capadocio", "Altos Clanes", "10.ª", 7, 7, 12, 13, 6, [{"name": "Mortis", "level": 2}, {"name": "Auspex", "level": 2}], {"road_name": "Camino de los Huesos", "court_title": "Erudito", "attributes": {"Fuerza": 2, "Destreza": 2, "Resistencia": 3, "Carisma": 2, "Manipulación": 3, "Apariencia": 2, "Percepción": 4, "Inteligencia": 4, "Astucia": 3}, "skills": {"Teología": 4, "Ocultismo": 3, "Medicina": 3, "Investigación": 3, "Academicismo": 3}}),
+            ("pc", "Doña Aldonza de Guzmán", "Espada del Tajo", "Ventrue", "Altos Clanes", "9.ª", 7, 8, 13, 14, 7, [{"name": "Dominación", "level": 2}, {"name": "Presencia", "level": 2}, {"name": "Fortaleza", "level": 1}], {"road_name": "Camino de los Reyes", "court_title": "Heraldo", "attributes": {"Fuerza": 3, "Destreza": 3, "Resistencia": 3, "Carisma": 4, "Manipulación": 3, "Apariencia": 3, "Percepción": 3, "Inteligencia": 3, "Astucia": 3}, "skills": {"Etiqueta": 3, "Liderazgo": 3, "Montar": 3, "Armas Cuerpo a Cuerpo": 3, "Senescal": 2}}),
+            ("pc", "Sancho el Oscuro", "Sombra del Zocodover", "Nosferatu", "Bajos Clanes", "11.ª", 7, 6, 11, 12, 6, [{"name": "Ofuscación", "level": 3}, {"name": "Animalismo", "level": 2}], {"road_name": "Camino de la Bestia", "court_title": "Espía", "attributes": {"Fuerza": 3, "Destreza": 4, "Resistencia": 3, "Carisma": 1, "Manipulación": 3, "Apariencia": 0, "Percepción": 4, "Inteligencia": 3, "Astucia": 4}, "skills": {"Sigilo": 4, "Alerta": 3, "Latrocinio": 3, "Arquería": 2, "Sabiduría Popular": 2}}),
+            ("npc", "Don Ramiro de Velasco", "Príncipe de Toledo", "Lasombra", "Altos Clanes", "7.ª", 7, 9, 18, 20, 5, [{"name": "Obtenebración", "level": 4}, {"name": "Dominación", "level": 4}, {"name": "Potencia", "level": 3}], {"road_name": "Camino de la Noche", "court_title": "Príncipe"}),
+            ("antagonist", "Inquisidor Fray Bernardo", "Martillo de la Fe", "Mortal / Inquisición", "Inquisición / Iglesia", "Mortal", 7, 8, 10, 10, 8, [{"name": "Fe Verdadera", "level": 3}], {"road_name": "Camino del Cielo", "court_title": ""}),
+            ("npc", "Zaynab de Córdoba", "Custodia del Archivo", "Assamita", "Bajos Clanes", "9.ª", 7, 7, 13, 14, 6, [{"name": "Extinción", "level": 2}, {"name": "Celeridad", "level": 3}, {"name": "Ofuscación", "level": 2}], {"road_name": "Camino de la Sangre", "court_title": "Sheriff"}),
+        ]
+        ids = {}
+        for idx, (role, name, alias, clan, sect, gen, hp, wp, bp, bpm, hum, discs, traits) in enumerate(seeds):
+            c = conn.execute(
+                """INSERT INTO characters (chronicle_id, role, name, alias, clan, sect, generation, health_max, willpower_max, blood_pool, blood_pool_max, humanity, disciplines_json, traits_json, quick_pool, graph_x, graph_y, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (cid, role, name, alias, clan, sect, gen, hp, wp, bp, bpm, hum, json.dumps(discs, ensure_ascii=False), json.dumps(traits, ensure_ascii=False), 6 if role == "pc" else 8, -180 + (idx % 3) * 180, -100 + (idx // 3) * 200, now, now),
+            )
+            ids[name] = c.lastrowid
+        conn.execute(
+            """INSERT INTO scenes (chronicle_id, session_number, scene_order, title, location, scene_type, status, mood_sensory, objectives, character_ids_json, created_at, updated_at)
+               VALUES (?, 1, 1, 'Cónclave bajo la Mezquita', 'Subterráneos de San Cristóbal', 'Elíseo', 'En curso', 'Antorchas humeantes, incienso rancio y el susurro de la piedra antigua.', 'Exponer la pérdida del relicario ante Don Ramiro.', ?, ?, ?)""",
+            (cid, json.dumps([ids["Fray Gonzalo de Toledo"], ids["Doña Aldonza de Guzmán"], ids["Sancho el Oscuro"], ids["Don Ramiro de Velasco"]]), now, now),
+        )
+        conn.execute(
+            """INSERT INTO domains (chronicle_id, name, domain_type, controller_id, controller_name, hunting_difficulty, masquerade_status, description, created_at, updated_at)
+               VALUES (?, 'Alcázar y Muralla Norte', 'Feudo / Comarca', ?, 'Don Ramiro de Velasco', 3, 'Bajo presión', 'Centro de poder nocturno y guardia feudal.', ?, ?)""",
+            (cid, ids["Don Ramiro de Velasco"], now, now),
+        )
+        conn.execute(
+            """INSERT INTO codex_entries (chronicle_id, title, category, tags, content, show_on_mesa, is_secret, created_at, updated_at)
+               VALUES (?, 'Carta lacrada del Arzobispo', 'Handout', 'reliquia, iglesia, toledo', '«Se nos informa que los [[Hijos de la Noche]] profanan el osario de San Vicente. Tres días doy antes de ordenar la hoguera.»', 1, 0, ?, ?)""",
+            (cid, now, now),
+        )
+        conn.execute(
+            """INSERT INTO relationships (chronicle_id, source_id, target_id, rel_type, label, strength, bidirectional, is_secret, created_at, updated_at)
+               VALUES (?, ?, ?, 'Prestación', 'Deuda de hospitalidad', 2, 0, 0, ?, ?)""",
+            (cid, ids["Doña Aldonza de Guzmán"], ids["Don Ramiro de Velasco"], now, now),
+        )
+        conn.execute(
+            """INSERT INTO blood_bonds (chronicle_id, thrall_id, regnant_id, bond_level, last_sip_date, notes, is_secret, created_at, updated_at)
+               VALUES (?, ?, ?, 1, '1242-09-14', 'Primer sorbo durante el juramento feudal.', 1, ?, ?)""",
+            (cid, ids["Sancho el Oscuro"], ids["Don Ramiro de Velasco"], now, now),
+        )
+    elif tpl == "sevilla_v20":
+        conn.execute(
+            """UPDATE chronicles SET setting = ?, synopsis = ?, tenets = ?, night_time = '23:00', dawn_time = '06:45' WHERE id = ?""",
+            (
+                "Sevilla, 1998 — Camarilla frente a infiltración del Sabbat",
+                "Durante una calurosa semana de feria, dos neonatos desaparecen cerca del Guadalquivir y aparece el símbolo de la Mano Negra en la Torre del Oro.",
+                "Las Seis Tradiciones de la Camarilla rigen cada rincón de la ciudad.",
+                cid,
+            ),
+        )
+        seeds = [
+            ("pc", "Isabel de Triana", "La Bailaora", "Toreador", "Camarilla", "11.ª", 7, 7, 11, 12, 7, [{"name": "Presencia", "level": 2}, {"name": "Auspex", "level": 2}, {"name": "Celeridad", "level": 1}], {"court_title": "Arpía menor"}),
+            ("pc", "Rafael Morales", "El Notario", "Tremere", "Camarilla", "10.ª", 7, 8, 12, 13, 6, [{"name": "Taumaturgia", "level": 3}, {"name": "Dominación", "level": 1}], {"court_title": "Hechicero"}),
+            ("pc", "Darío Vega", "Perro del Puerto", "Gangrel", "Camarilla", "12.ª", 7, 6, 10, 11, 7, [{"name": "Protean", "level": 2}, {"name": "Fortaleza", "level": 2}], {"court_title": "Explorador"}),
+            ("npc", "Príncipe Luis de Santamaría", "Señor del Arenal", "Ventrue", "Camarilla", "8.ª", 7, 9, 14, 15, 5, [{"name": "Dominación", "level": 4}, {"name": "Presencia", "level": 4}, {"name": "Fortaleza", "level": 3}], {"court_title": "Príncipe"}),
+            ("antagonist", "Sombra de Córdoba", "Obispo de Manada", "Lasombra", "Sabbat", "9.ª", 7, 8, 13, 14, 4, [{"name": "Obtenebración", "level": 3}, {"name": "Potencia", "level": 2}], {"court_title": ""}),
+        ]
+        ids = {}
+        for idx, (role, name, alias, clan, sect, gen, hp, wp, bp, bpm, hum, discs, traits) in enumerate(seeds):
+            c = conn.execute(
+                """INSERT INTO characters (chronicle_id, role, name, alias, clan, sect, generation, health_max, willpower_max, blood_pool, blood_pool_max, humanity, disciplines_json, traits_json, quick_pool, graph_x, graph_y, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (cid, role, name, alias, clan, sect, gen, hp, wp, bp, bpm, hum, json.dumps(discs, ensure_ascii=False), json.dumps(traits, ensure_ascii=False), 6 if role == "pc" else 8, -160 + (idx % 3) * 160, -90 + (idx // 3) * 180, now, now),
+            )
+            ids[name] = c.lastrowid
+        conn.execute(
+            """INSERT INTO scenes (chronicle_id, session_number, scene_order, title, location, scene_type, status, mood_sensory, objectives, character_ids_json, created_at, updated_at)
+               VALUES (?, 1, 1, 'Sombras en el Guadalquivir', 'Muelle de la Torre del Oro', 'Investigación', 'En curso', 'Aire tibio de azahar, reflejos rojos sobre el río y olor a hierro oxidado.', 'Seguir el rastro de los neonatos desaparecidos.', ?, ?, ?)""",
+            (cid, json.dumps([ids["Isabel de Triana"], ids["Rafael Morales"], ids["Darío Vega"]]), now, now),
+        )
+        conn.execute(
+            """INSERT INTO codex_entries (chronicle_id, title, category, tags, content, show_on_mesa, is_secret, created_at, updated_at)
+               VALUES (?, 'Nota anónima en la barra', 'Handout', 'sabbat, pista, rio', '«Preguntad a [[Darío Vega]] qué vio flotar bajo el puente de Triana a las tres.»', 1, 0, ?, ?)""",
+            (cid, now, now),
+        )
+    elif tpl == "madrid_v5":
+        _seed_demo_chronicle(conn)
+
+
+# ---------------------------------------------------------------------------
+# Códice / Wiki / Handouts
+# ---------------------------------------------------------------------------
+
+
+def create_codex_entry(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    title = str(payload.get("title", "")).strip()
+    if not title:
+        raise ValueError("El título de la entrada del códice es obligatorio.")
+    now = _now_iso()
+    with get_connection(db_path) as conn:
+        if not conn.execute("SELECT 1 FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone():
+            raise LookupError("Crónica no encontrada.")
+        cur = conn.execute(
+            """INSERT INTO codex_entries (chronicle_id, title, category, tags, content, image_url, show_on_mesa, is_secret, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                chronicle_id,
+                title,
+                str(payload.get("category", "Lore")).strip() or "Lore",
+                str(payload.get("tags", "")).strip(),
+                str(payload.get("content", "")).strip(),
+                str(payload.get("image_url", "")).strip(),
+                _to_bool(payload.get("show_on_mesa", False)),
+                _to_bool(payload.get("is_secret", False)),
+                now,
+                now,
+            ),
+        )
+        _touch_chronicle(conn, chronicle_id)
+        row = conn.execute("SELECT * FROM codex_entries WHERE id = ?", (cur.lastrowid,)).fetchone()
+        conn.commit()
+        return serialize_codex_entry(row)
+
+
+def update_codex_entry(db_path: Path | str, entry_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT * FROM codex_entries WHERE id = ?", (entry_id,)).fetchone()
+        if not existing:
+            return None
+        title = str(payload.get("title", existing["title"])).strip()
+        if not title:
+            raise ValueError("El título de la entrada es obligatorio.")
+        conn.execute(
+            """UPDATE codex_entries SET title = ?, category = ?, tags = ?, content = ?, image_url = ?, show_on_mesa = ?, is_secret = ?, updated_at = ?
+               WHERE id = ?""",
+            (
+                title,
+                str(payload.get("category", existing["category"])).strip(),
+                str(payload.get("tags", existing["tags"])).strip(),
+                str(payload.get("content", existing["content"])).strip(),
+                str(payload.get("image_url", existing["image_url"])).strip(),
+                _to_bool(payload["show_on_mesa"]) if "show_on_mesa" in payload else existing["show_on_mesa"],
+                _to_bool(payload["is_secret"]) if "is_secret" in payload else existing["is_secret"],
+                _now_iso(),
+                entry_id,
+            ),
+        )
+        _touch_chronicle(conn, existing["chronicle_id"])
+        row = conn.execute("SELECT * FROM codex_entries WHERE id = ?", (entry_id,)).fetchone()
+        conn.commit()
+        return serialize_codex_entry(row)
+
+
+def delete_codex_entry(db_path: Path | str, entry_id: int) -> bool:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT chronicle_id FROM codex_entries WHERE id = ?", (entry_id,)).fetchone()
+        if not row:
+            return False
+        conn.execute("DELETE FROM codex_entries WHERE id = ?", (entry_id,))
+        _touch_chronicle(conn, row["chronicle_id"])
+        conn.commit()
+        return True
+
+
+# ---------------------------------------------------------------------------
+# Susurros privados al jugador (/mesa)
+# ---------------------------------------------------------------------------
+
+
+def create_whisper(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    message = str(payload.get("message", "")).strip()
+    if not message:
+        raise ValueError("El mensaje del susurro no puede estar vacío.")
+    target_id = _to_int(payload.get("target_character_id"), 0) or None
+    now = _now_iso()
+    with get_connection(db_path) as conn:
+        if not conn.execute("SELECT 1 FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone():
+            raise LookupError("Crónica no encontrada.")
+        target_name = str(payload.get("target_name", "")).strip()
+        if target_id and not target_name:
+            crow = conn.execute("SELECT name FROM characters WHERE id = ?", (target_id,)).fetchone()
+            if crow:
+                target_name = crow["name"]
+        cur = conn.execute(
+            """INSERT INTO whispers (chronicle_id, target_character_id, target_name, sender_label, message, is_read, created_at)
+               VALUES (?, ?, ?, ?, ?, 0, ?)""",
+            (
+                chronicle_id,
+                target_id,
+                target_name,
+                str(payload.get("sender_label", "Narrador")).strip() or "Narrador",
+                message,
+                now,
+            ),
+        )
+        row = conn.execute("SELECT * FROM whispers WHERE id = ?", (cur.lastrowid,)).fetchone()
+        conn.commit()
+        return serialize_whisper(row)
+
+
+def delete_whisper(db_path: Path | str, whisper_id: int) -> bool:
+    with get_connection(db_path) as conn:
+        cur = conn.execute("DELETE FROM whispers WHERE id = ?", (whisper_id,))
+        conn.commit()
+        return cur.rowcount > 0
+
+
+# ---------------------------------------------------------------------------
+# Vínculos de Sangre (niveles 1–3)
+# ---------------------------------------------------------------------------
+
+
+def create_blood_bond(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    thrall_id = _to_int(payload.get("thrall_id"), 0)
+    regnant_id = _to_int(payload.get("regnant_id"), 0)
+    if not thrall_id or not regnant_id or thrall_id == regnant_id:
+        raise ValueError("Debes elegir un vinculado (esclavo) y un regente distintos.")
+    level = max(1, min(3, _to_int(payload.get("bond_level"), 1)))
+    now = _now_iso()
+    with get_connection(db_path) as conn:
+        if not conn.execute("SELECT 1 FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone():
+            raise LookupError("Crónica no encontrada.")
+        cur = conn.execute(
+            """INSERT INTO blood_bonds (chronicle_id, thrall_id, regnant_id, bond_level, last_sip_date, notes, is_secret, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                chronicle_id,
+                thrall_id,
+                regnant_id,
+                level,
+                str(payload.get("last_sip_date", "")).strip(),
+                str(payload.get("notes", "")).strip(),
+                _to_bool(payload.get("is_secret", False)),
+                now,
+                now,
+            ),
+        )
+        _touch_chronicle(conn, chronicle_id)
+        row = conn.execute("SELECT * FROM blood_bonds WHERE id = ?", (cur.lastrowid,)).fetchone()
+        conn.commit()
+        return serialize_blood_bond(row)
+
+
+def update_blood_bond(db_path: Path | str, bond_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT * FROM blood_bonds WHERE id = ?", (bond_id,)).fetchone()
+        if not existing:
+            return None
+        level = max(1, min(3, _to_int(payload.get("bond_level"), existing["bond_level"])))
+        conn.execute(
+            """UPDATE blood_bonds SET bond_level = ?, last_sip_date = ?, notes = ?, is_secret = ?, updated_at = ?
+               WHERE id = ?""",
+            (
+                level,
+                str(payload.get("last_sip_date", existing["last_sip_date"])).strip(),
+                str(payload.get("notes", existing["notes"])).strip(),
+                _to_bool(payload["is_secret"]) if "is_secret" in payload else existing["is_secret"],
+                _now_iso(),
+                bond_id,
+            ),
+        )
+        _touch_chronicle(conn, existing["chronicle_id"])
+        row = conn.execute("SELECT * FROM blood_bonds WHERE id = ?", (bond_id,)).fetchone()
+        conn.commit()
+        return serialize_blood_bond(row)
+
+
+def delete_blood_bond(db_path: Path | str, bond_id: int) -> bool:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT chronicle_id FROM blood_bonds WHERE id = ?", (bond_id,)).fetchone()
+        if not row:
+            return False
+        conn.execute("DELETE FROM blood_bonds WHERE id = ?", (bond_id,))
+        _touch_chronicle(conn, row["chronicle_id"])
+        conn.commit()
+        return True

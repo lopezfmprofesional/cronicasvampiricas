@@ -101,7 +101,31 @@ export const api = {
 
   // Vista pública (/mesa)
   getPublicChronicles: () => request("/api/public/chronicles"),
-  getPublicTable: (cid) => request(`/api/public/chronicles/${cid}/table`),
+  getPublicTable: (cid, characterId = "") =>
+    request(characterId
+      ? `/api/public/chronicles/${cid}/table?character_id=${encodeURIComponent(characterId)}`
+      : `/api/public/chronicles/${cid}/table`),
+  createPublicRoll: (cid, payload) =>
+    request(`/api/public/chronicles/${cid}/rolls`, { method: "POST", body: payload }),
+
+  // Códice / Wiki / Handouts
+  createCodex: (cid, payload) => request(`/api/chronicles/${cid}/codex`, { method: "POST", body: payload }),
+  updateCodex: (id, payload) => request(`/api/codex/${id}`, { method: "PUT", body: payload }),
+  deleteCodex: (id) => request(`/api/codex/${id}`, { method: "DELETE" }),
+
+  // Susurros privados
+  createWhisper: (cid, payload) => request(`/api/chronicles/${cid}/whispers`, { method: "POST", body: payload }),
+  deleteWhisper: (id) => request(`/api/whispers/${id}`, { method: "DELETE" }),
+
+  // Vínculos de Sangre
+  createBloodBond: (cid, payload) => request(`/api/chronicles/${cid}/blood-bonds`, { method: "POST", body: payload }),
+  updateBloodBond: (id, payload) => request(`/api/blood-bonds/${id}`, { method: "PUT", body: payload }),
+  deleteBloodBond: (id) => request(`/api/blood-bonds/${id}`, { method: "DELETE" }),
+
+  // Audio local
+  listAudio: () => request("/api/audio"),
+  uploadAudio: (filename, data_url) =>
+    request("/api/audio/upload", { method: "POST", body: { filename, data_url } }),
 
   // Cronómetro de la Noche / Alba
   patchChronicleClock: (cid, payload) =>

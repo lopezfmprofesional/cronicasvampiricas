@@ -14,6 +14,8 @@ import { renderReferenceView } from "./views/reference.js";
 import { renderCombatView } from "./views/combat.js";
 import { renderSessionsView } from "./views/sessions.js";
 import { renderDomainsView } from "./views/domains.js";
+import { renderCodexView, openQuickWhisperModal } from "./views/codex.js";
+import { toggleAudioBar } from "./audio_bar.js";
 
 // ---------------------------------------------------------------------------
 // Toasts y modales
@@ -326,6 +328,9 @@ export function renderActiveView() {
     case "keypoints":
       renderKeyPointsView(container, ctx);
       break;
+    case "codex":
+      renderCodexView(container, ctx);
+      break;
     case "relations":
       renderRelationsView(container, ctx);
       break;
@@ -476,6 +481,15 @@ export function openChronicleModal(chronicle = null) {
           <option value="VDA20" ${ch.edition === "VDA20" ? "selected" : ""}>VDA20 — Edad Oscura 20.º Aniversario (Medieval, Caminos, Altos/Bajos Clanes)</option>
         </select>
       </div>
+      ${!isEdit ? `
+      <div class="field form-full">
+        <label for="ch-seed">Plantilla de arranque (opcional)</label>
+        <select id="ch-seed">
+          <option value="">Crónica vacía (empezar desde cero)</option>
+          <option value="toledo_vda20">Semilla Edad Oscura V20: «Toledo 1242» (corte medieval, PJs, feudo y handout)</option>
+          <option value="sevilla_v20">Semilla V20 Clásica: «Sevilla 1998» (Camarilla vs Sabbat, PJs y handout)</option>
+        </select>
+      </div>` : ""}
       <div class="field">
         <label for="ch-session">Sesión actual</label>
         <input id="ch-session" type="number" min="1" value="${ch.current_session || 1}" />
@@ -525,6 +539,7 @@ export function openChronicleModal(chronicle = null) {
             setting: root.querySelector("#ch-setting").value.trim(),
             synopsis: root.querySelector("#ch-synopsis").value.trim(),
             tenets: root.querySelector("#ch-tenets").value.trim(),
+            seed_template: !isEdit ? (root.querySelector("#ch-seed")?.value || "") : "",
           };
           try {
             if (isEdit) {
@@ -699,6 +714,8 @@ function bindGlobalEvents() {
   });
 
   document.getElementById("btn-night-clock").addEventListener("click", openNightClockModal);
+  document.getElementById("btn-toggle-audio").addEventListener("click", () => toggleAudioBar(ctx));
+  document.getElementById("btn-quick-whisper").addEventListener("click", () => openQuickWhisperModal(ctx));
   document.getElementById("btn-open-generator").addEventListener("click", () => openGeneratorModal(ctx));
 
   document.getElementById("btn-open-mesa").addEventListener("click", () => {
@@ -750,6 +767,8 @@ function bindGlobalEvents() {
       navigate("combat");
     } else if (key === "g") {
       openGeneratorModal(ctx);
+    } else if (key === "m") {
+      toggleAudioBar(ctx);
     } else if (key === "s") {
       document.getElementById("btn-hide-secrets").click();
     } else if (e.key === "?") {
@@ -758,6 +777,7 @@ function bindGlobalEvents() {
           <div><kbd>Ctrl</kbd> + <kbd>K</kbd></div><div>Buscar PJ, PNJ, escena o pista</div>
           <div><kbd>D</kbd></div><div>Abrir / cerrar cajón de dados</div>
           <div><kbd>G</kbd></div><div>Abrir Generador de improvisación</div>
+          <div><kbd>M</kbd></div><div>Abrir / cerrar Mesa de sonido ambiental</div>
           <div><kbd>R</kbd></div><div>Abrir Referencia, Disciplinas y Rituales</div>
           <div><kbd>C</kbd></div><div>Ir a Combate y Turnos</div>
           <div><kbd>S</kbd></div><div>Activar / desactivar Modo Pantalla (ocultar secretos)</div>

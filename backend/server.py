@@ -5,8 +5,11 @@ from __future__ import annotations
 import base64
 import json
 import mimetypes
+import queue
 import re
 import secrets
+import threading
+import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -31,7 +34,52 @@ EXPLICIT_MIME_TYPES = {
     ".ico": "image/x-icon",
     ".woff2": "font/woff2",
     ".webmanifest": "application/manifest+json; charset=utf-8",
+    ".mp3": "audio/mpeg",
+    ".ogg": "audio/ogg",
+    ".wav": "audio/wav",
+    ".m4a": "audio/mp4",
+    ".flac": "audio/flac",
+    ".webm": "audio/webm",
 }
+
+
+class EventHub:
+    """Bus ligero en memoria para notificaciones en tiempo real (SSE)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._subs: dict[int, list[queue.Queue[str]]] = {}
+
+    def subscribe(self, chronicle_id: int) -> queue.Queue[str]:
+        q: queue.Queue[str] = queue.Queue(maxsize=32)
+        with self._lock:
+            self._subs.setdefault(chronicle_id, []).append(q)
+        return q
+
+    def unsubscribe(self, chronicle_id: int, q: queue.Queue[str]) -> None:
+        with self._lock:
+            lst = self._subs.get(chronicle_id)
+            if lst and q in lst:
+                lst.remove(q)
+                if not lst:
+                    self._subs.pop(chronicle_id, None)
+
+    def publish(self, chronicle_id: int | None, event: str = "update") -> None:
+        payload = json.dumps({"event": event, "ts": int(time.time())})
+        with self._lock:
+            targets = (
+                list(self._subs.get(chronicle_id, []))
+                if chronicle_id is not None
+                else [q for lst in self._subs.values() for q in lst]
+            )
+        for q in targets:
+            try:
+                q.put_nowait(payload)
+            except queue.Full:
+                pass
+
+
+EVENT_HUB = EventHub()
 
 
 class VtMRequestHandler(BaseHTTPRequestHandler):
@@ -158,6 +206,82 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _audio_dir(self) -> Path:
+        ad = self.db_path.resolve().parent / "audio"
+        ad.mkdir(parents=True, exist_ok=True)
+        return ad
+
+    def _serve_audio(self, filename: str) -> None:
+        clean = unquote(filename).strip()
+        if not clean or "/" in clean or "\\" in clean or ".." in clean:
+            self._send_error_json("Nombre de archivo inválido.", HTTPStatus.FORBIDDEN)
+            return
+        base = self._audio_dir().resolve()
+        candidate = (base / clean).resolve()
+        try:
+            candidate.relative_to(base)
+        except ValueError:
+            self._send_error_json("Ruta no permitida.", HTTPStatus.FORBIDDEN)
+            return
+        if not candidate.exists() or not candidate.is_file():
+            self._send_error_json("Pista de audio no encontrada.", HTTPStatus.NOT_FOUND)
+            return
+        ctype = EXPLICIT_MIME_TYPES.get(candidate.suffix.lower(), "application/octet-stream")
+        data = candidate.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Accept-Ranges", "none")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _handle_upload_audio(self, body: dict[str, Any]) -> dict[str, str]:
+        orig = str(body.get("filename", "pista.mp3")).strip()
+        data_url = str(body.get("data_url", "")).strip()
+        if "," not in data_url:
+            raise ValueError("Formato de audio base64 inválido.")
+        _, b64 = data_url.split(",", 1)
+        ext = Path(orig).suffix.lower()
+        if ext not in {".mp3", ".ogg", ".wav", ".m4a", ".webm", ".flac"}:
+            raise ValueError("Solo se permiten archivos .mp3, .ogg, .wav, .m4a, .webm o .flac.")
+        try:
+            raw = base64.b64decode(b64, validate=True)
+        except Exception as exc:
+            raise ValueError("No se pudo decodificar el archivo de audio.") from exc
+        if len(raw) == 0 or len(raw) > 15 * 1024 * 1024:
+            raise ValueError("El audio debe pesar entre 1 byte y 15 MB.")
+        stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", Path(orig).stem).strip("_")[:40] or "pista"
+        fname = f"{stem}_{secrets.token_hex(4)}{ext}"
+        (self._audio_dir() / fname).write_bytes(raw)
+        return {"name": fname, "url": f"/audio/{fname}"}
+
+    def _handle_sse_stream(self, chronicle_id: int, once: bool = False) -> None:
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "keep-alive" if not once else "close")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+        try:
+            self.wfile.write(b"event: ready\ndata: {\"ok\": true}\n\n")
+            self.wfile.flush()
+            if once:
+                return
+            q = EVENT_HUB.subscribe(chronicle_id)
+            try:
+                while True:
+                    try:
+                        msg = q.get(timeout=15.0)
+                        self.wfile.write(f"event: update\ndata: {msg}\n\n".encode("utf-8"))
+                        self.wfile.flush()
+                    except queue.Empty:
+                        self.wfile.write(b": ping\n\n")
+                        self.wfile.flush()
+            finally:
+                EVENT_HUB.unsubscribe(chronicle_id, q)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            return
+
     def _handle_upload_image(self, body: dict[str, Any]) -> dict[str, str]:
         data_url = str(body.get("data_url", "")).strip()
         m = re.fullmatch(r"data:image/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=\s]+)", data_url)
@@ -191,6 +315,9 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
             if path.startswith("/uploads/"):
                 self._serve_upload(path[len("/uploads/"):])
                 return
+            if path.startswith("/audio/"):
+                self._serve_audio(path[len("/audio/"):])
+                return
             self._serve_static(path)
             return
 
@@ -213,11 +340,29 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
 
             m = re.fullmatch(r"/api/public/chronicles/(\d+)/table", path)
             if m:
-                pub = db.get_public_table_view(self.db_path, int(m.group(1)))
+                qs = parse_qs(parsed.query)
+                char_raw = qs.get("character_id", [None])[0]
+                char_id = int(char_raw) if char_raw and char_raw.isdigit() else None
+                pub = db.get_public_table_view(self.db_path, int(m.group(1)), character_id=char_id)
                 if not pub:
                     self._send_error_json("Crónica no encontrada.", HTTPStatus.NOT_FOUND)
                     return
                 self._send_json(pub)
+                return
+
+            m = re.fullmatch(r"/api/public/chronicles/(\d+)/stream", path)
+            if m:
+                qs = parse_qs(parsed.query)
+                once = qs.get("once", ["0"])[0] == "1"
+                self._handle_sse_stream(int(m.group(1)), once=once)
+                return
+
+            if path == "/api/audio":
+                tracks = []
+                for fp in sorted(self._audio_dir().iterdir()):
+                    if fp.is_file() and fp.suffix.lower() in {".mp3", ".ogg", ".wav", ".m4a", ".webm", ".flac"}:
+                        tracks.append({"name": fp.name, "url": f"/audio/{fp.name}"})
+                self._send_json({"tracks": tracks})
                 return
 
             m = re.fullmatch(r"/api/chronicles/(\d+)", path)
@@ -291,6 +436,66 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/uploads":
                 result = self._handle_upload_image(body)
                 self._send_json(result, HTTPStatus.CREATED)
+                return
+
+            if path == "/api/audio/upload":
+                result = self._handle_upload_audio(body)
+                self._send_json(result, HTTPStatus.CREATED)
+                return
+
+            m = re.fullmatch(r"/api/public/chronicles/(\d+)/rolls", path)
+            if m:
+                cid = int(m.group(1))
+                chronicle = db.get_chronicle(self.db_path, cid)
+                if not chronicle:
+                    self._send_error_json("Crónica no encontrada.", HTTPStatus.NOT_FOUND)
+                    return
+                mode = str(body.get("mode", "")).strip() or ("v5_pool" if chronicle["edition"] == "V5" else "v20_pool")
+                if mode == "v5_pool":
+                    result = dice.roll_v5_pool(pool=body.get("pool", 1), hunger=body.get("hunger", 0), difficulty=body.get("difficulty", 1))
+                elif mode == "v5_rouse":
+                    result = dice.roll_v5_rouse(reroll=bool(body.get("reroll", False)))
+                elif mode == "v5_frenzy":
+                    result = dice.roll_v5_frenzy(pool=body.get("pool", 1), difficulty=body.get("difficulty", 2))
+                elif mode == "v20_virtue":
+                    result = dice.roll_v20_virtue(pool=body.get("pool", 1), difficulty=body.get("difficulty", 6), edition="VDA20" if chronicle["edition"] == "VDA20" else "V20")
+                else:
+                    result = dice.roll_v20_pool(pool=body.get("pool", 1), difficulty=body.get("difficulty", 6), specialty=bool(body.get("specialty", False)), edition="VDA20" if chronicle["edition"] == "VDA20" else "V20")
+                raw_cid = body.get("character_id")
+                char_id = int(raw_cid) if raw_cid not in (None, "", 0, "0") else None
+                saved = db.save_roll(
+                    self.db_path, cid, result,
+                    label=str(body.get("label", "")),
+                    character_id=char_id,
+                    character_name=str(body.get("character_name", "")),
+                    is_secret=False,
+                )
+                EVENT_HUB.publish(cid, "roll")
+                self._send_json(saved, HTTPStatus.CREATED)
+                return
+
+            m = re.fullmatch(r"/api/chronicles/(\d+)/codex", path)
+            if m:
+                cid = int(m.group(1))
+                created = db.create_codex_entry(self.db_path, cid, body)
+                EVENT_HUB.publish(cid, "codex")
+                self._send_json(created, HTTPStatus.CREATED)
+                return
+
+            m = re.fullmatch(r"/api/chronicles/(\d+)/whispers", path)
+            if m:
+                cid = int(m.group(1))
+                created = db.create_whisper(self.db_path, cid, body)
+                EVENT_HUB.publish(cid, "whisper")
+                self._send_json(created, HTTPStatus.CREATED)
+                return
+
+            m = re.fullmatch(r"/api/chronicles/(\d+)/blood-bonds", path)
+            if m:
+                cid = int(m.group(1))
+                created = db.create_blood_bond(self.db_path, cid, body)
+                EVENT_HUB.publish(cid, "blood_bond")
+                self._send_json(created, HTTPStatus.CREATED)
                 return
 
             m = re.fullmatch(r"/api/chronicles/(\d+)/characters", path)
@@ -431,6 +636,8 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                     scene_id=scene_id,
                     is_secret=bool(body.get("is_secret", False)),
                 )
+                if not body.get("is_secret", False):
+                    EVENT_HUB.publish(cid, "roll")
                 self._send_json(saved, HTTPStatus.CREATED)
                 return
 
@@ -473,6 +680,8 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 (r"/api/domains/(\d+)", db.update_domain, "Dominio"),
                 (r"/api/combat/(\d+)", db.update_combat_entry, "Combatiente"),
                 (r"/api/pins/(\d+)", db.update_map_pin, "Pin de mapa"),
+                (r"/api/codex/(\d+)", db.update_codex_entry, "Entrada del códice"),
+                (r"/api/blood-bonds/(\d+)", db.update_blood_bond, "Vínculo de sangre"),
             ]
             for pattern, fn, label in routes:
                 m = re.fullmatch(pattern, path)
@@ -481,6 +690,7 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                     if not updated:
                         self._send_error_json(f"{label} no encontrado.", HTTPStatus.NOT_FOUND)
                         return
+                    EVENT_HUB.publish(updated.get("chronicle_id"), "update")
                     self._send_json(updated)
                     return
 
@@ -539,10 +749,12 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
 
             m = re.fullmatch(r"/api/chronicles/(\d+)/clock", path)
             if m:
-                updated = db.patch_chronicle_clock(self.db_path, int(m.group(1)), body)
+                cid = int(m.group(1))
+                updated = db.patch_chronicle_clock(self.db_path, cid, body)
                 if not updated:
                     self._send_error_json("Crónica no encontrada.", HTTPStatus.NOT_FOUND)
                     return
+                EVENT_HUB.publish(cid, "clock")
                 self._send_json(updated)
                 return
 
@@ -574,6 +786,9 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 (r"/api/combat/(\d+)", db.delete_combat_entry, "Combatiente"),
                 (r"/api/pins/(\d+)", db.delete_map_pin, "Pin de mapa"),
                 (r"/api/templates/(\d+)", db.delete_custom_template, "Plantilla"),
+                (r"/api/codex/(\d+)", db.delete_codex_entry, "Entrada del códice"),
+                (r"/api/whispers/(\d+)", db.delete_whisper, "Susurro"),
+                (r"/api/blood-bonds/(\d+)", db.delete_blood_bond, "Vínculo de sangre"),
             ]
             for pattern, fn, label in routes:
                 m = re.fullmatch(pattern, path)
@@ -582,6 +797,7 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                     if not deleted:
                         self._send_error_json(f"{label} no encontrado.", HTTPStatus.NOT_FOUND)
                         return
+                    EVENT_HUB.publish(None, "update")
                     self._send_json({"deleted": True})
                     return
 

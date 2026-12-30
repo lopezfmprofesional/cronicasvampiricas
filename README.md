@@ -53,7 +53,15 @@ Al arrancar por primera vez se crea una crónica de ejemplo en español (*«Madr
 - **Pines interactivos sobre el mapa:** coloca chinchetas con coordenadas sobre el mapa local de *Dominios*, enlázalas a personajes y compártelas (o mantenlas secretas) en `/mesa`.
 - **Plantillas propias de PNJ:** botón **★ Plantilla** para guardar cualquier ficha y reutilizarla entre crónicas dentro de *Masillas / PNJ rápido*.
 - **Soporte PWA y móvil/tablet:** incluye `manifest.json`, `icon.svg` y Service Worker (`sw.js`) instalable desde el navegador.
-- **Atajos de teclado:** `Ctrl+K` (buscar), `D` (dados), `G` (improvisar), `R` (reglas/referencia), `C` (combate), `S` (Modo Pantalla / ocultar secretos) y `?` (ayuda).
+- **Tiempo real (SSE), Tirador, Susurros y Handouts en `/mesa`:** los jugadores reciben actualizaciones instantáneas vía Server-Sent Events, pueden elegir su PJ para ver **susurros privados**, leer **cartas/handouts proyectados** y tirar dados públicos desde su móvil.
+- **Códice / Wiki con `[[enlaces]]` y `#etiquetas`:** guarda lore, facciones, profecías y cartas proyectables en `/mesa`, enlazadas a fichas de personajes.
+- **Asistente guiado de creación de PJ (`✨ Asistente PJ`):** wizard de 4 pasos adaptado a V5, V20 y VDA20 con control de puntos y cálculo automático de Salud, Voluntad, Humanidad/Camino y Sangre.
+- **Vínculos de Sangre (1–3) y Organigrama de la Corte:** nuevas pestañas en *Mapa de Relaciones* para linajes Sire→Chiquillo, vínculos de sangre y cargos políticos.
+- **Mesa de sonido ambiental (`🎵 Audio` / tecla `M`):** 4 ambientes procedimentales Web Audio (*Lluvia, Cripta, Tensión, Antorchas*), 3 SFX (*Campana, Trueno, Latido*) y reproductor/subida de archivos locales en `data/audio/`.
+- **Bestiario ampliado (28 arquetipos por edición):** incluye **9 animales** (*Perro guardián, Sabueso Ghoul, Lobo, Enjambre de ratas, Cuervo, Murciélagos, Oso, Caballo, Serpiente*) además de guardias, vampiros jóvenes/veteranos/antiguos, hombres lobo, Szlachta, espectros y demonios.
+- **Semillas listas para jugar:** al crear una crónica puedes elegir empezar vacía o cargar **`Toledo 1242` (VDA20)** o **`Sevilla 1998` (V20)**.
+- **Despliegue en Linux / Docker:** incluye `instalar_linux.sh` (crea acceso directo `.desktop`), `Dockerfile` y `docker-compose.yml` (`docker compose up -d`).
+- **Atajos de teclado:** `Ctrl+K` (buscar), `D` (dados), `G` (improvisar), `M` (audio), `R` (reglas/referencia), `C` (combate), `S` (Modo Pantalla / ocultar secretos) y `?` (ayuda).
 - **Antagonistas y PNJs:** filtros por rol, secta, nivel de amenaza y estado; reserva rápida de dados, dificultad general (V5), motivaciones y secretos.
 - **Escenas y Sesiones:** organizadas por sesión, con ambiente sensorial, objetivos, complicaciones, resumen, resolución y etiquetas de personajes implicados.
 - **Puntos Clave, Pistas y Relojes:** categorización (Pista, Secreto, Ruptura de Mascarada, Prestación, Profecía, Objeto), control de visibilidad (`Oculto`, `Sospechado`, `Revelado`) y **relojes circulares clicables**.

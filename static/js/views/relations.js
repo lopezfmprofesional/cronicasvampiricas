@@ -6,10 +6,12 @@ import {
   RELATION_COLORS,
   escapeHtml,
   roleLabel,
+  normalizeTraits,
 } from "../utils.js";
 import { openCharacterSheetModal } from "./sheet.js";
 
 let editingRelId = null;
+let graphMode = "all"; // "all" | "lineage" | "bonds" | "court"
 
 function nodeFill(role) {
   if (role === "pc") return "#2d2414";
@@ -25,8 +27,15 @@ function nodeStroke(role) {
 
 export function renderRelationsView(container, ctx) {
   const chars = getCharacters();
-  const rels = getRelationships();
+  const allRels = getRelationships();
+  const bonds = (ctx.state.overview.blood_bonds || []).filter((b) => !ctx.state.hideSecrets || !b.is_secret);
   const charMap = new Map(chars.map((c) => [c.id, c]));
+
+  const rels = graphMode === "lineage"
+    ? allRels.filter((r) => r.rel_type === "Sire / Chiquillo")
+    : graphMode === "bonds"
+      ? []
+      : allRels;
 
   const viewW = 900;
   const viewH = 580;
@@ -34,7 +43,7 @@ export function renderRelationsView(container, ctx) {
   const markerDefs = Object.entries(RELATION_COLORS).map(([type, color], i) => `
     <marker id="arrow-${i}" markerWidth="8" markerHeight="8" refX="30" refY="4" orient="auto">
       <path d="M0,1 L7,4 L0,7 Z" fill="${color}" />
-    </marker>`).join("");
+    </marker>`).join("") + `<marker id="arrow-bond" markerWidth="9" markerHeight="9" refX="30" refY="4" orient="auto"><path d="M0,1 L8,4 L0,7 Z" fill="#e11d48" /></marker>`;
   const markerByType = {};
   Object.keys(RELATION_COLORS).forEach((t, i) => { markerByType[t] = `url(#arrow-${i})`; });
 
@@ -56,7 +65,22 @@ export function renderRelationsView(container, ctx) {
               stroke="${color}" stroke-opacity="0.82" stroke-width="${strokeW}" ${dash} ${markerEnd} />
         <text class="rel-edge-label" x="${mx}" y="${my}">${escapeHtml(labelText)}</text>
       </g>`;
-  }).join("");
+  }).join("") + (graphMode === "bonds" || graphMode === "all"
+    ? bonds.map((b) => {
+        const thr = charMap.get(b.thrall_id);
+        const reg = charMap.get(b.regnant_id);
+        if (!thr || !reg) return "";
+        const mx = ((thr.graph_x || 0) + (reg.graph_x || 0)) / 2;
+        const my = ((thr.graph_y || 0) + (reg.graph_y || 0)) / 2 + 10;
+        const w = 1.5 + (b.bond_level || 1) * 1.1;
+        return `
+          <g>
+            <line x1="${thr.graph_x || 0}" y1="${thr.graph_y || 0}" x2="${reg.graph_x || 0}" y2="${reg.graph_y || 0}"
+                  stroke="#f43f5e" stroke-opacity="0.9" stroke-width="${w}" ${b.is_secret ? 'stroke-dasharray="4,4"' : ""} marker-end="url(#arrow-bond)" />
+            <text class="rel-edge-label" fill="#fda4af" x="${mx}" y="${my}">Vínculo Nv.${b.bond_level}</text>
+          </g>`;
+      }).join("")
+    : "");
 
   const portraitClips = chars.filter((c) => c.portrait_url).map((c) => `
     <clipPath id="rel-clip-${c.id}">
@@ -109,11 +133,81 @@ export function renderRelationsView(container, ctx) {
       }).join("")
     : `<div class="muted" style="font-size:0.84rem">Aún no hay vínculos trazados.</div>`;
 
+  const courtHtml = `
+    <div style="padding:16px">
+      <p class="muted" style="font-size:0.82rem;margin-bottom:12px">Asigna cargos políticos de la ciudad o feudo (Príncipe, Senescal, Sheriff, Arpía, Primogénito, Azote…). Se guardan al instante.</p>
+      <table class="disc-table">
+        <thead><tr><th>Personaje</th><th>Clan / Secta</th><th>Cargo en la Corte</th></tr></thead>
+        <tbody>
+          ${chars.map((c) => {
+            const title = normalizeTraits(c.traits, ctx.state.overview.chronicle.edition).court_title || "";
+            return `
+              <tr>
+                <td><button type="button" class="link-btn" data-open-court-sheet="${c.id}"><strong>${escapeHtml(c.name)}</strong></button></td>
+                <td class="muted">${escapeHtml(c.clan || "—")} · ${escapeHtml(c.sect || "")}</td>
+                <td><input type="text" data-court-id="${c.id}" value="${escapeHtml(title)}" placeholder="Ej: Príncipe, Sheriff, Arpía..." style="width:100%;max-width:260px;background:var(--bg-input);border:1px solid var(--border-strong);color:var(--text);border-radius:6px;padding:4px 8px;font-size:0.82rem" /></td>
+              </tr>`;
+          }).join("")}
+        </tbody>
+      </table>
+    </div>`;
+
+  const bondsPanelHtml = `
+    <div class="divider"></div>
+    <div>
+      <h3 style="margin-bottom:6px">Vínculos de Sangre (${bonds.length})</h3>
+      ${chars.length >= 2 ? `
+        <form id="bond-form" style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+            <select id="bb-thrall" title="Esclavo / Vinculado">
+              ${chars.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}
+            </select>
+            <select id="bb-regnant" title="Regente / Amo">
+              ${chars.map((c, i) => `<option value="${c.id}" ${i === 1 ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}
+            </select>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center">
+            <select id="bb-level" style="width:92px">
+              <option value="1">Nivel 1</option>
+              <option value="2">Nivel 2</option>
+              <option value="3">Nivel 3</option>
+            </select>
+            <input id="bb-date" type="date" style="flex:1" title="Fecha último sorbo" />
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <label class="checkbox-row" style="font-size:0.76rem"><input type="checkbox" id="bb-secret" checked /><span>Secreto</span></label>
+            <button type="submit" class="btn btn-xs btn-crimson">+ Añadir vínculo</button>
+          </div>
+        </form>` : ""}
+      <div style="max-height:180px;overflow-y:auto">
+        ${bonds.map((b) => {
+          const thr = charMap.get(b.thrall_id);
+          const reg = charMap.get(b.regnant_id);
+          if (!thr || !reg) return "";
+          return `
+            <div style="padding:5px 0;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:0.78rem">
+              <div>
+                <strong>${escapeHtml(thr.name)}</strong> → <strong>${escapeHtml(reg.name)}</strong>
+                <span class="badge badge-crimson mono">Nv.${b.bond_level}</span>
+                ${b.last_sip_date ? `<span class="muted mono">${escapeHtml(b.last_sip_date)}</span>` : ""}
+              </div>
+              <button class="icon-btn" data-del-bond="${b.id}" style="width:22px;height:22px;font-size:0.72rem">✕</button>
+            </div>`;
+        }).join("") || `<div class="muted" style="font-size:0.76rem">Sin vínculos de sangre registrados.</div>`}
+      </div>
+    </div>`;
+
   container.innerHTML = `
     <div class="view-header">
       <div>
-        <h1>Mapa de Relaciones</h1>
-        <div class="view-header-sub">Arrastra cualquier nodo para recolocarlo; su posición se guarda automáticamente.</div>
+        <h1>Mapa de Relaciones, Linajes y Corte</h1>
+        <div class="view-header-sub">Arrastra nodos para recolocar · doble clic abre la hoja · incluye Vínculos de Sangre (1–3) y cargos de la Corte.</div>
+      </div>
+      <div class="dice-mode-tabs" style="margin:0">
+        <button class="dice-tab ${graphMode === "all" ? "active" : ""}" data-gmode="all">Todos</button>
+        <button class="dice-tab ${graphMode === "lineage" ? "active" : ""}" data-gmode="lineage">Linajes</button>
+        <button class="dice-tab ${graphMode === "bonds" ? "active" : ""}" data-gmode="bonds">Vínculos de Sangre</button>
+        <button class="dice-tab ${graphMode === "court" ? "active" : ""}" data-gmode="court">Organigrama Corte</button>
       </div>
     </div>
 
@@ -124,18 +218,18 @@ export function renderRelationsView(container, ctx) {
             <span class="badge badge-gold">● PJ</span>
             <span class="badge badge-violet">● PNJ</span>
             <span class="badge badge-crimson">● Antagonista</span>
-            <span class="muted" style="font-size:0.76rem">Línea discontinua = vínculo secreto</span>
+            <span class="muted" style="font-size:0.76rem">Discontinua = secreto</span>
           </div>
-          <button class="btn btn-sm" id="btn-auto-layout">◎ Distribuir en círculo</button>
+          ${graphMode !== "court" ? `<button class="btn btn-sm" id="btn-auto-layout">◎ Distribuir en círculo</button>` : ""}
         </div>
 
-        <svg id="relations-svg" viewBox="${-viewW / 2} ${-viewH / 2} ${viewW} ${viewH}" role="img" aria-label="Grafo de relaciones">
-          <defs>${markerDefs}${portraitClips}</defs>
-          <g id="edges-layer">${edgesSvg}</g>
-          <g id="nodes-layer">${nodesSvg}</g>
-        </svg>
-
-        <div class="legend-row">${legendHtml}</div>
+        ${graphMode === "court" ? courtHtml : `
+          <svg id="relations-svg" viewBox="${-viewW / 2} ${-viewH / 2} ${viewW} ${viewH}" role="img" aria-label="Grafo de relaciones">
+            <defs>${markerDefs}${portraitClips}</defs>
+            <g id="edges-layer">${edgesSvg}</g>
+            <g id="nodes-layer">${nodesSvg}</g>
+          </svg>
+          <div class="legend-row">${legendHtml}</div>`}
       </div>
 
       <aside class="card" style="display:flex;flex-direction:column;gap:14px">
@@ -193,11 +287,60 @@ export function renderRelationsView(container, ctx) {
         <div class="divider"></div>
         <div>
           <h3 style="margin-bottom:6px">Vínculos (${rels.length})</h3>
-          <div style="max-height:300px;overflow-y:auto">${relListHtml}</div>
+          <div style="max-height:240px;overflow-y:auto">${relListHtml}</div>
         </div>
+        ${bondsPanelHtml}
       </aside>
     </div>
   `;
+
+  container.querySelectorAll("[data-gmode]").forEach((btn) => {
+    btn.addEventListener("click", () => { graphMode = btn.dataset.gmode; renderRelationsView(container, ctx); });
+  });
+  container.querySelectorAll("[data-open-court-sheet]").forEach((btn) => {
+    btn.addEventListener("click", () => openCharacterSheetModal(ctx, Number(btn.dataset.openCourtSheet)));
+  });
+  container.querySelectorAll("[data-court-id]").forEach((inp) => {
+    inp.addEventListener("change", async () => {
+      try {
+        const up = await ctx.api.patchTraits(Number(inp.dataset.courtId), { court_title: inp.value.trim() });
+        const idx = ctx.state.overview.characters.findIndex((c) => c.id === up.id);
+        if (idx >= 0) ctx.state.overview.characters[idx] = up;
+        ctx.showToast("Cargo de corte guardado.", "success");
+      } catch (err) {
+        ctx.showToast(err.message, "error");
+      }
+    });
+  });
+
+  container.querySelector("#bond-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await ctx.api.createBloodBond(ctx.state.activeChronicleId, {
+        thrall_id: Number(container.querySelector("#bb-thrall").value),
+        regnant_id: Number(container.querySelector("#bb-regnant").value),
+        bond_level: Number(container.querySelector("#bb-level").value) || 1,
+        last_sip_date: container.querySelector("#bb-date").value,
+        is_secret: container.querySelector("#bb-secret").checked,
+      });
+      await ctx.reloadOverview();
+      renderRelationsView(container, ctx);
+      ctx.showToast("Vínculo de sangre registrado.", "success");
+    } catch (err) {
+      ctx.showToast(err.message, "error");
+    }
+  });
+  container.querySelectorAll("[data-del-bond]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await ctx.api.deleteBloodBond(Number(btn.dataset.delBond));
+        await ctx.reloadOverview();
+        renderRelationsView(container, ctx);
+      } catch (err) {
+        ctx.showToast(err.message, "error");
+      }
+    });
+  });
 
   // Drag & drop de nodos SVG
   const svg = container.querySelector("#relations-svg");
@@ -210,6 +353,7 @@ export function renderRelationsView(container, ctx) {
     return pt.matrixTransform(svg.getScreenCTM().inverse());
   };
 
+  if (svg) {
   svg.querySelectorAll(".rel-node").forEach((nodeEl) => {
     nodeEl.addEventListener("pointerdown", (ev) => {
       ev.preventDefault();
@@ -284,9 +428,10 @@ export function renderRelationsView(container, ctx) {
       renderRelationsView(container, ctx);
     });
   });
+  }
 
   // Auto-distribución circular
-  container.querySelector("#btn-auto-layout").addEventListener("click", async () => {
+  container.querySelector("#btn-auto-layout")?.addEventListener("click", async () => {
     if (chars.length === 0) return;
     const rx = Math.min(310, 140 + chars.length * 18);
     const ry = Math.min(200, 110 + chars.length * 10);

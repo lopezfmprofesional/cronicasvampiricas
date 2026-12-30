@@ -22,6 +22,7 @@ import {
 } from "../utils.js";
 import { openCharacterSheetModal } from "./sheet.js";
 import { openQuickNpcModal, saveCharacterAsTemplate } from "../npc_templates.js";
+import { openCharacterWizardModal } from "./wizard.js";
 
 const filters = {
   pc: { search: "", clan: "", status: "" },
@@ -72,7 +73,8 @@ export function renderCharactersView(container, ctx, mode = "pc") {
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         ${isPcView
-          ? `<button class="btn btn-crimson" id="btn-new-char">+ Nuevo PJ</button>`
+          ? `<button class="btn btn-gold" id="btn-wizard-char">✨ Asistente PJ</button>
+             <button class="btn btn-crimson" id="btn-new-char">+ Nuevo PJ</button>`
           : `<button class="btn btn-gold" id="btn-quick-npc">⚡ Masillas / PNJ rápido</button>
              <button class="btn" id="btn-new-npc">+ Nuevo PNJ</button>
              <button class="btn btn-crimson" id="btn-new-antag">+ Nuevo Antagonista</button>`}
@@ -145,6 +147,8 @@ export function renderCharactersView(container, ctx, mode = "pc") {
   });
 
   // Crear
+  container.querySelector("#btn-wizard-char")?.addEventListener("click", () =>
+    openCharacterWizardModal(ctx));
   container.querySelector("#btn-new-char")?.addEventListener("click", () =>
     openCharacterModal(ctx, null, "pc"));
   container.querySelector("#btn-new-npc")?.addEventListener("click", () =>

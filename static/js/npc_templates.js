@@ -8,6 +8,7 @@ export const TEMPLATE_CATEGORIES = [
   "Mortales y Fuerzas",
   "Vástagos",
   "Sobrenaturales",
+  "Animales y Bestias",
 ];
 
 export async function saveCharacterAsTemplate(ctx, ch) {
@@ -970,6 +971,165 @@ export const NPC_TEMPLATES = {
     },
   ],
 };
+
+// ---------------------------------------------------------------------------
+// Ampliación de Bestiario: Animales y Masillas adicionales (V5 / V20 / VDA20)
+// ---------------------------------------------------------------------------
+
+function _buildExtraAnimalsAndFoes(edition) {
+  const isV5 = edition === "V5";
+  const isDA = edition === "VDA20";
+  const baseVitals = isV5
+    ? { hunger: 0, blood_potency: 0 }
+    : { blood_pool: 0, blood_pool_max: 0 };
+
+  const animals = [
+    {
+      id: `${edition}_dog`, category: "Animales y Bestias", label: "Perro guardián / Mastín",
+      role: "antagonist", clan: "Animal", sect: isDA ? "Feudo Local" : "Mortal", generation: "Bestia",
+      threat_level: "Baja", concept: "Canino territorial entrenado para morder y alertar",
+      health_max: 4, willpower_max: 3, humanity: 0, quick_pool: 4, general_difficulty: 2, ...baseVitals,
+      disciplines: [], traits: { attributes: { Fuerza: 3, Destreza: 3, Resistencia: 2, Astucia: 3 }, skills: { Pelea: 2, Atletismo: 3 } },
+      motivations: "Proteger su territorio y ladrar ante intrusos.",
+      notes: "Rastrea por olfato (+2). Mordisco +1 daño.",
+    },
+    {
+      id: `${edition}_ghoul_hound`, category: "Animales y Bestias", label: "Sabueso Ghoul (Perro infernal)",
+      role: "antagonist", clan: "Ghoul", sect: isDA ? "Altos Clanes" : "Camarilla", generation: "Ghoul",
+      threat_level: "Media", concept: "Perro monstruoso alimentado con sangre vampírica",
+      health_max: 6, willpower_max: 5, humanity: 0, quick_pool: 6, general_difficulty: 3, ...baseVitals,
+      disciplines: [{ name: "Potencia", level: 1 }, { name: "Fortaleza", level: 1 }],
+      traits: { attributes: { Fuerza: 4, Destreza: 3, Resistencia: 4, Astucia: 3 }, skills: { Pelea: 3, Atletismo: 3 } },
+      motivations: "Obedecer a su domitor y despedazar presas.",
+      notes: "Feroz y leal; absorbe daño y muerde causando daño letal/agravado a mortales.",
+    },
+    {
+      id: `${edition}_wolf`, category: "Animales y Bestias", label: "Lobo salvaje",
+      role: "antagonist", clan: "Animal", sect: "Independiente", generation: "Bestia",
+      threat_level: "Baja", concept: "Depredador de manada ágil y astuto",
+      health_max: 5, willpower_max: 4, humanity: 0, quick_pool: 5, general_difficulty: 2, ...baseVitals,
+      disciplines: [], traits: { attributes: { Fuerza: 3, Destreza: 3, Resistencia: 3, Astucia: 3 }, skills: { Pelea: 3, Atletismo: 3, Sigilo: 2 } },
+      motivations: "Cazar en grupo y evitar el fuego.",
+      notes: "Con ventaja de manada (+1–2 dados). Vulnerable a miedo/fuego.",
+    },
+    {
+      id: `${edition}_rats`, category: "Animales y Bestias", label: "Enjambre de ratas",
+      role: "antagonist", clan: "Animal", sect: "Independiente", generation: "Bestia",
+      threat_level: "Media", concept: "Decenas de roedores moviéndose como una sola marea",
+      health_max: 6, willpower_max: 3, humanity: 0, quick_pool: 5, general_difficulty: 2, ...baseVitals,
+      disciplines: [{ name: "Enjambre / Plaga", level: 2 }],
+      traits: { attributes: { Fuerza: 2, Destreza: 3, Resistencia: 3, Astucia: 2 }, skills: { Pelea: 3, Sigilo: 3 } },
+      motivations: "Roer, espiar o abrumar por número bajo orden de Animalismo.",
+      notes: "Recibe daño reducido de armas punzantes; vulnerable a fuego y área.",
+    },
+    {
+      id: `${edition}_raven`, category: "Animales y Bestias", label: isDA ? "Cuervo / Halcón espía" : "Cuervo mensajero / Espía",
+      role: "npc", clan: "Animal", sect: "Independiente", generation: "Bestia",
+      threat_level: "Baja", concept: "Ave silenciosa ideal para vigilancia y mensajes",
+      health_max: 2, willpower_max: 3, humanity: 0, quick_pool: 3, general_difficulty: 2, ...baseVitals,
+      disciplines: [{ name: "Vuelo", level: 2 }],
+      traits: { attributes: { Fuerza: 1, Destreza: 4, Resistencia: 1, Astucia: 3 }, skills: { Alerta: 3, Consciencia: 3 } },
+      motivations: "Observar desde los tejados y volver junto a su amo.",
+      notes: "Muy difícil de golpear en vuelo (−2 dados).",
+    },
+    {
+      id: `${edition}_bats`, category: "Animales y Bestias", label: "Enjambre de murciélagos",
+      role: "antagonist", clan: "Animal", sect: "Independiente", generation: "Bestia",
+      threat_level: "Baja", concept: "Nube chirriante que ciega, confunde y aterroriza",
+      health_max: 4, willpower_max: 3, humanity: 0, quick_pool: 4, general_difficulty: 2, ...baseVitals,
+      disciplines: [{ name: "Ecolocalización / Vuelo", level: 2 }],
+      traits: { attributes: { Fuerza: 1, Destreza: 4, Resistencia: 2, Astucia: 2 }, skills: { Atletismo: 3, Sigilo: 2 } },
+      motivations: "Desorientar intrusos en criptas, cuevas o callejones.",
+      notes: "Impone −2 a la percepción visual y tiradas de concentración dentro del enjambre.",
+    },
+    {
+      id: `${edition}_bear`, category: "Animales y Bestias", label: "Oso pardo / Bestia mayor",
+      role: "antagonist", clan: "Animal", sect: "Independiente", generation: "Bestia",
+      threat_level: "Alta", concept: "Fuerza bruta salvaje capaz de partir huesos y puertas",
+      health_max: 9, willpower_max: 4, humanity: 0, quick_pool: 7, general_difficulty: 4, ...baseVitals,
+      disciplines: [], traits: { attributes: { Fuerza: 5, Destreza: 2, Resistencia: 5, Astucia: 2 }, skills: { Pelea: 3, Intimidación: 4 } },
+      motivations: "Defender sus crías o atacar a quien se interponga.",
+      notes: "Zarpazo letal (+3). Muy resistente al daño contundente.",
+    },
+    {
+      id: `${edition}_horse`, category: "Animales y Bestias", label: isDA ? "Caballo de guerra / Corcel" : "Caballo / Montura",
+      role: "npc", clan: "Animal", sect: isDA ? "Feudo Local" : "Mortal", generation: "Bestia",
+      threat_level: "Baja", concept: "Montura entrenada para galope, carga y ruido",
+      health_max: 8, willpower_max: 4, humanity: 0, quick_pool: 5, general_difficulty: 2, ...baseVitals,
+      disciplines: [], traits: { attributes: { Fuerza: 5, Destreza: 3, Resistencia: 4, Astucia: 2 }, skills: { Atletismo: 4, Pelea: 2 } },
+      motivations: "Huir del olor de los depredadores sobrenaturales (salvo entrenado).",
+      notes: "Los vampiros sin Trato con Animales sufren +2 Dif. al montar.",
+    },
+    {
+      id: `${edition}_snake`, category: "Animales y Bestias", label: "Serpiente venenosa",
+      role: "antagonist", clan: "Animal", sect: "Independiente", generation: "Bestia",
+      threat_level: "Media", concept: "Víbora silenciosa con colmillos tóxicos",
+      health_max: 2, willpower_max: 2, humanity: 0, quick_pool: 4, general_difficulty: 3, ...baseVitals,
+      disciplines: [{ name: "Veneno", level: 2 }],
+      traits: { attributes: { Fuerza: 1, Destreza: 4, Resistencia: 1, Astucia: 2 }, skills: { Sigilo: 4, Pelea: 2 } },
+      motivations: "Morder si es perturbada o invocada con Serpentis/Animalismo.",
+      notes: "Veneno letal para mortales; causa náuseas/penalizador a vampiros si no se purga.",
+    },
+  ];
+
+  const extraFoes = [
+    {
+      id: `${edition}_sniper`, category: "Mortales y Fuerzas", label: isDA ? "Arquero / Ballestero de muralla" : "Francotirador / Tirador",
+      role: "antagonist", clan: isDA ? "Mortal / Inquisición" : "Mortal / SI", sect: isDA ? "Feudo Local" : "Segunda Inquisición", generation: "Mortal",
+      threat_level: "Media", concept: isDA ? "Tirador apostado con ballesta pesada y virotes de fresno" : "Tirador emboscado en azotea con mira térmica",
+      health_max: isV5 ? 5 : 7, willpower_max: 5, humanity: 7, quick_pool: 6, general_difficulty: 3, ...baseVitals,
+      disciplines: [], traits: { attributes: { Destreza: 4, Astucia: 3, Resistencia: 2 }, skills: isDA ? { Arquería: 4, Sigilo: 3 } : { "Armas de Fuego": 4, Sigilo: 3 } },
+      motivations: "Mantener distancia y abatir al objetivo antes de que llegue.",
+      notes: isDA ? "Ballesta causa daño letal; 1 turno para recargar." : "Rifle de largo alcance (+3 daño); evita combate cercano.",
+    },
+    {
+      id: `${edition}_mercenary`, category: "Mortales y Fuerzas", label: isDA ? "Mercenario / Soldado veterano" : "Sicario / Mercenario profesional",
+      role: "antagonist", clan: isDA ? "Mortal / Inquisición" : "Mortal / SI", sect: "Independiente", generation: "Mortal",
+      threat_level: "Media", concept: "Combatiente pagado sin escrúpulos y con experiencia real",
+      health_max: isV5 ? 6 : 7, willpower_max: 6, humanity: 5, quick_pool: 6, general_difficulty: 3, ...baseVitals,
+      disciplines: [], traits: { attributes: { Fuerza: 3, Destreza: 3, Resistencia: 3, Astucia: 3 }, skills: isDA ? { "Armas Cuerpo a Cuerpo": 4, Pelea: 3 } : { "Armas de Fuego": 3, Pelea: 3, Sigilo: 2 } },
+      motivations: "Cumplir el contrato y cobrar en oro/efectivo.",
+      notes: "Se retira si el enemigo resulta claramente sobrenatural.",
+    },
+    {
+      id: `${edition}_szlachta`, category: "Vástagos", label: "Szlachta (Guardia deformado Tzimisce)",
+      role: "antagonist", clan: "Tzimisce", sect: isDA ? "Altos Clanes" : "Sabbat", generation: "Ghoul",
+      threat_level: "Alta", concept: "Ghoul esculpido con placas óseas y garras de hueso",
+      health_max: 8, willpower_max: 5, humanity: 1, quick_pool: 7, general_difficulty: 4, ...baseVitals,
+      disciplines: [{ name: "Potencia", level: 2 }, { name: "Armadura Ósea", level: 2 }],
+      traits: { attributes: { Fuerza: 4, Destreza: 3, Resistencia: 4 }, skills: { Pelea: 3, "Armas Cuerpo a Cuerpo": 3, Intimidación: 4 } },
+      motivations: "Morir protegiendo el castillo o refugio de su señor Tzimisce.",
+      notes: "Armadura de hueso (+3 protección) y armas óseas letales.",
+    },
+    {
+      id: `${edition}_nosferatu_info`, category: "Vástagos", label: "Nosferatu informante",
+      role: "npc", clan: "Nosferatu", sect: isDA ? "Bajos Clanes" : "Camarilla", generation: "11.ª",
+      threat_level: "Baja", concept: "Rata de alcantarilla que vende secretos por sangre o favores",
+      health_max: isV5 ? 6 : 7, willpower_max: 6, humanity: 6, quick_pool: 6, general_difficulty: 3,
+      ...(isV5 ? { hunger: 2, blood_potency: 1 } : { blood_pool: 10, blood_pool_max: 12 }),
+      disciplines: [{ name: "Ofuscación", level: 3 }, { name: "Animalismo", level: 2 }],
+      traits: { attributes: { Astucia: 4, Inteligencia: 3, Destreza: 3 }, skills: { Sigilo: 4, Investigación: 3 } },
+      motivations: "Sobrevivir vendiendo información al mejor postor.",
+      notes: "Nunca negocia sin una ruta de escape invisible.",
+    },
+    {
+      id: `${edition}_demon`, category: "Sobrenaturales", label: "Demonio menor / Poseído",
+      role: "antagonist", clan: "Baali", sect: "Independiente", generation: "Infernal",
+      threat_level: "Extrema", concept: "Entidad corrupta o mortal poseído que exhala ceniza y fuego",
+      health_max: 9, willpower_max: 8, humanity: 0, quick_pool: 8, general_difficulty: 5, ...baseVitals,
+      disciplines: [{ name: "Fuego Infernal / Posesión", level: 4 }],
+      traits: { attributes: { Fuerza: 4, Resistencia: 4, Manipulación: 4, Astucia: 3 }, skills: { Pelea: 4, Intimidación: 5, Ocultismo: 4 } },
+      motivations: "Corromper almas, provocar pactos y sembrar matanza.",
+      notes: "Daño agravado con fuego oscuro; muy vulnerable a Fe Verdadera y exorcismos.",
+    },
+  ];
+
+  return [...extraFoes, ...animals];
+}
+
+NPC_TEMPLATES.V5.push(..._buildExtraAnimalsAndFoes("V5"));
+NPC_TEMPLATES.V20.push(..._buildExtraAnimalsAndFoes("V20"));
+NPC_TEMPLATES.VDA20.push(..._buildExtraAnimalsAndFoes("VDA20"));
 
 // ---------------------------------------------------------------------------
 // Modal reutilizable de Masillas / PNJs rápidos (invocación por lotes)

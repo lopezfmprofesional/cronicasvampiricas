@@ -393,6 +393,7 @@ export function normalizeTraits(rawTraits, edition = "V5") {
   let specialties = [];
   let merits_flaws = "";
   let road_name = edition === "VDA20" ? "Camino de la Humanidad" : "";
+  let court_title = "";
   let gear = [];
   let retainers = [];
   let xp_total = 0;
@@ -400,7 +401,7 @@ export function normalizeTraits(rawTraits, edition = "V5") {
   let xp_log = [];
 
   // Retrocompatibilidad con formato plano antiguo { "Fuerza": 2, ... }
-  const isStructured = ("attributes" in src) || ("skills" in src) || ("virtues" in src) || ("specialties" in src) || ("merits_flaws" in src) || ("road_name" in src) || ("gear" in src) || ("retainers" in src) || ("xp_total" in src);
+  const isStructured = ("attributes" in src) || ("skills" in src) || ("virtues" in src) || ("specialties" in src) || ("merits_flaws" in src) || ("road_name" in src) || ("court_title" in src) || ("gear" in src) || ("retainers" in src) || ("xp_total" in src);
   if (isStructured) {
     attributes = { ...(src.attributes || {}) };
     skills = { ...(src.skills || {}) };
@@ -408,6 +409,7 @@ export function normalizeTraits(rawTraits, edition = "V5") {
     specialties = Array.isArray(src.specialties) ? src.specialties.map((s) => ({ skill: s.skill || "", name: s.name || "" })) : [];
     merits_flaws = String(src.merits_flaws || "");
     if (src.road_name) road_name = String(src.road_name);
+    if (src.court_title) court_title = String(src.court_title);
     gear = Array.isArray(src.gear) ? src.gear.map((g) => ({ ...g })) : [];
     retainers = Array.isArray(src.retainers) ? src.retainers.map((r) => ({ ...r })) : [];
     xp_total = Number(src.xp_total) || 0;
@@ -438,7 +440,7 @@ export function normalizeTraits(rawTraits, edition = "V5") {
     }
   }
 
-  return { attributes, skills, virtues, specialties, merits_flaws, road_name, gear, retainers, xp_total, xp_spent, xp_log };
+  return { attributes, skills, virtues, specialties, merits_flaws, road_name, court_title, gear, retainers, xp_total, xp_spent, xp_log };
 }
 
 export function getTraitValue(character, traitName, edition = "V5") {

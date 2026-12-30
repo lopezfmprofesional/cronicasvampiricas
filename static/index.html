@@ -70,6 +70,10 @@
           <span>Puntos Clave y Relojes</span>
           <span class="nav-badge" id="badge-kp">0</span>
         </button>
+        <button class="nav-item" data-view="codex">
+          <span class="nav-icon">📚</span>
+          <span>Códice y Handouts</span>
+        </button>
         <button class="nav-item" data-view="relations">
           <span class="nav-icon">☍</span>
           <span>Mapa de Relaciones</span>
@@ -135,6 +139,14 @@
             ☽ <span id="night-clock-text">Noche 1 · 22:00</span>
           </button>
 
+          <button class="btn btn-sm btn-ghost" id="btn-toggle-audio" title="Mesa de sonido ambiental (M)">
+            🎵 Audio
+          </button>
+
+          <button class="btn btn-sm btn-ghost" id="btn-quick-whisper" title="Enviar susurro privado a un jugador en /mesa">
+            💬 Susurrar
+          </button>
+
           <button class="btn btn-sm btn-ghost" id="btn-open-generator" title="Generador de PNJs, presas, rumores y ganchos (G)">
             🎲 Improvisar
           </button>
@@ -188,6 +200,9 @@
 
   <!-- Notificaciones toast -->
   <div class="toast-stack" id="toast-root" aria-live="polite"></div>
+
+  <!-- Barra de sonido ambiental local -->
+  <div class="audio-bar hidden" id="audio-bar"></div>
 
   <script type="module" src="/js/app.js"></script>
 </body>
