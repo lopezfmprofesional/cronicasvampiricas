@@ -21,7 +21,7 @@ import {
   readImageAsDataUrl,
 } from "../utils.js";
 import { openCharacterSheetModal } from "./sheet.js";
-import { NPC_TEMPLATES, pickRandomName } from "../npc_templates.js";
+import { openQuickNpcModal } from "../npc_templates.js";
 
 const filters = {
   pc: { search: "", clan: "", status: "" },
@@ -73,7 +73,7 @@ export function renderCharactersView(container, ctx, mode = "pc") {
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         ${isPcView
           ? `<button class="btn btn-crimson" id="btn-new-char">+ Nuevo PJ</button>`
-          : `<button class="btn btn-gold" id="btn-quick-npc">⚡ PNJ rápido</button>
+          : `<button class="btn btn-gold" id="btn-quick-npc">⚡ Masillas / PNJ rápido</button>
              <button class="btn" id="btn-new-npc">+ Nuevo PNJ</button>
              <button class="btn btn-crimson" id="btn-new-antag">+ Nuevo Antagonista</button>`}
       </div>
@@ -629,50 +629,4 @@ export function openCharacterModal(ctx, existing = null, defaultRole = "pc") {
       },
     },
   );
-}
-
-function openQuickNpcModal(ctx) {
-  const edition = getEdition();
-  const list = NPC_TEMPLATES[edition] || NPC_TEMPLATES.V5;
-  ctx.openModal(`Generador rápido de PNJs (${edition})`, `
-    <p class="muted" style="font-size:0.84rem;margin-bottom:12px">
-      Elige una plantilla para crear al instante un PNJ o enemigo con atributos, habilidades, salud y disciplinas listas para usar.
-    </p>
-    <div style="display:flex;flex-direction:column;gap:8px">
-      ${list.map((tpl) => `
-        <div class="card" style="padding:11px 14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
-          <div style="min-width:0;flex:1">
-            <div class="badges" style="margin-bottom:3px">
-              <span class="badge ${tpl.role === "antagonist" ? "badge-crimson" : "badge-violet"}">${roleLabel(tpl.role)}</span>
-              <span class="badge ${threatBadgeClass(tpl.threat_level)}">${escapeHtml(tpl.threat_level)}</span>
-              <span class="badge mono">Res. ${tpl.quick_pool}d10</span>
-            </div>
-            <strong>${escapeHtml(tpl.label)}</strong>
-            <div class="muted" style="font-size:0.78rem">${escapeHtml(tpl.concept)}</div>
-          </div>
-          <button type="button" class="btn btn-sm btn-crimson" data-spawn-tpl="${tpl.id}">⚡ Crear</button>
-        </div>`).join("")}
-    </div>`, {
-    onMount: (root) => {
-      root.querySelectorAll("[data-spawn-tpl]").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          const tpl = list.find((t) => t.id === btn.dataset.spawnTpl);
-          if (!tpl) return;
-          const generatedName = `${pickRandomName(edition)} (${tpl.label.split("/")[0].trim()})`;
-          try {
-            await ctx.api.createCharacter(ctx.state.activeChronicleId, {
-              ...tpl,
-              name: generatedName,
-            });
-            ctx.closeModal();
-            await ctx.reloadOverview();
-            ctx.renderActiveView();
-            ctx.showToast(`Creado “${generatedName}”.`, "success");
-          } catch (err) {
-            ctx.showToast(err.message, "error");
-          }
-        });
-      });
-    },
-  });
 }

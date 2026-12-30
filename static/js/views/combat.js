@@ -8,6 +8,7 @@ import {
   renderCharacterTrackers,
 } from "../utils.js";
 import { openCharacterSheetModal } from "./sheet.js";
+import { openQuickNpcModal } from "../npc_templates.js";
 
 export function renderCombatView(container, ctx) {
   const edition = getEdition();
@@ -101,7 +102,8 @@ export function renderCombatView(container, ctx) {
       </form>
 
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="btn btn-sm btn-gold" id="btn-add-pcs">⊕ Añadir PJs</button>
+        <button class="btn btn-sm btn-gold" id="btn-spawn-masillas">⚡ Invocar masillas</button>
+        <button class="btn btn-sm" id="btn-add-pcs">⊕ Añadir PJs</button>
         <button class="btn btn-sm" id="btn-roll-init" ${entries.length ? "" : "disabled"}>⚄ Tirar iniciativa a todos</button>
         <button class="btn btn-sm btn-danger" id="btn-clear-combat" ${entries.length ? "" : "disabled"}>Limpiar combate</button>
       </div>
@@ -131,6 +133,11 @@ export function renderCombatView(container, ctx) {
     } catch (err) {
       ctx.showToast(err.message, "error");
     }
+  });
+
+  // Invocar masillas directamente al combate
+  container.querySelector("#btn-spawn-masillas").addEventListener("click", () => {
+    openQuickNpcModal(ctx, { addToCombat: true });
   });
 
   // Añadir todos los PJs
