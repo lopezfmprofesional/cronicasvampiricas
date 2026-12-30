@@ -348,6 +348,10 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"status": "ok"})
                 return
 
+            if path == "/api/backups":
+                self._send_json({"backups": db.list_db_backups(self.db_path)})
+                return
+
             if path == "/api/network-info":
                 qs = parse_qs(parsed.query)
                 raw_cid = qs.get("chronicle", [""])[0].strip()
@@ -514,6 +518,20 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(created, HTTPStatus.CREATED)
                 return
 
+            if path == "/api/backups":
+                dest = db.backup_db_if_needed(self.db_path, max_backups=10)
+                self._send_json(
+                    {"created": dest.name if dest else None, "backups": db.list_db_backups(self.db_path)},
+                    HTTPStatus.CREATED,
+                )
+                return
+
+            if path == "/api/backups/restore":
+                result = db.restore_db_backup(self.db_path, str(body.get("filename", "")))
+                EVENT_HUB.publish(None, "restore")
+                self._send_json(result)
+                return
+
             if path == "/api/uploads":
                 result = self._handle_upload_image(body)
                 self._send_json(result, HTTPStatus.CREATED)
@@ -629,17 +647,21 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
 
             m = re.fullmatch(r"/api/chronicles/(\d+)/combat", path)
             if m:
-                created = db.create_combat_entry(self.db_path, int(m.group(1)), body)
+                cid = int(m.group(1))
+                created = db.create_combat_entry(self.db_path, cid, body)
+                EVENT_HUB.publish(cid, "combat")
                 self._send_json(created, HTTPStatus.CREATED)
                 return
 
             m = re.fullmatch(r"/api/chronicles/(\d+)/combat/roll-all", path)
             if m:
+                cid = int(m.group(1))
                 entries = db.roll_all_combat_initiatives(
                     self.db_path,
-                    int(m.group(1)),
+                    cid,
                     apply_wounds=bool(body.get("apply_wounds", True)),
                 )
+                EVENT_HUB.publish(cid, "combat")
                 self._send_json({"combat_entries": entries})
                 return
 
@@ -843,10 +865,12 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
 
             m = re.fullmatch(r"/api/chronicles/(\d+)/combat/state", path)
             if m:
-                updated = db.update_combat_state(self.db_path, int(m.group(1)), body)
+                cid = int(m.group(1))
+                updated = db.update_combat_state(self.db_path, cid, body)
                 if not updated:
                     self._send_error_json("Crónica no encontrada.", HTTPStatus.NOT_FOUND)
                     return
+                EVENT_HUB.publish(cid, "combat")
                 self._send_json(updated)
                 return
 
@@ -874,7 +898,9 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
         try:
             m = re.fullmatch(r"/api/chronicles/(\d+)/combat", path)
             if m:
-                db.clear_combat(self.db_path, int(m.group(1)))
+                cid = int(m.group(1))
+                db.clear_combat(self.db_path, cid)
+                EVENT_HUB.publish(cid, "combat")
                 self._send_json({"cleared": True})
                 return
 

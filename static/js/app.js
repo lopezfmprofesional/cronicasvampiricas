@@ -26,6 +26,7 @@ import { renderCombatView } from "./views/combat.js";
 import { renderSessionsView } from "./views/sessions.js";
 import { renderDomainsView } from "./views/domains.js";
 import { renderCodexView, openQuickWhisperModal } from "./views/codex.js";
+import { renderTimelineView } from "./views/timeline.js";
 import { toggleAudioBar } from "./audio_bar.js";
 
 // ---------------------------------------------------------------------------
@@ -709,6 +710,80 @@ function openMobileQrModal() {
   });
 }
 
+function openBackupsModal() {
+  const formatSize = (bytes) => {
+    const kb = (Number(bytes) || 0) / 1024;
+    return kb >= 1024 ? `${(kb / 1024).toFixed(2)} MB` : `${Math.max(1, Math.round(kb))} KB`;
+  };
+  const formatDate = (iso) => {
+    try {
+      return new Date(iso).toLocaleString("es-ES");
+    } catch {
+      return String(iso || "");
+    }
+  };
+
+  const renderList = async (root) => {
+    root.innerHTML = `<div class="loading-state">Cargando copias de seguridad…</div>`;
+    let backups = [];
+    try {
+      const res = await api.listBackups();
+      backups = res.backups || [];
+    } catch (err) {
+      root.innerHTML = `<div class="empty-state"><h3>Error al listar respaldos</h3><p>${escapeHtml(err.message)}</p></div>`;
+      return;
+    }
+
+    const rowsHtml = backups.length
+      ? backups.map((b) => `
+          <div class="backup-row">
+            <div style="min-width:0">
+              <div class="mono" style="font-size:0.84rem;font-weight:600;word-break:break-all">${escapeHtml(b.filename)}</div>
+              <div class="muted" style="font-size:0.75rem">${escapeHtml(formatDate(b.modified_at))} · ${formatSize(b.size_bytes)}</div>
+            </div>
+            <button type="button" class="btn btn-xs btn-gold" data-restore-backup="${escapeHtml(b.filename)}">↺ Restaurar</button>
+          </div>`).join("")
+      : `<div class="muted" style="font-size:0.84rem;padding:12px 0">Todavía no hay copias en <span class="mono">data/backups/</span>.</div>`;
+
+    root.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+        <p class="soft" style="font-size:0.84rem;margin:0">
+          Antes de restaurar, Noctis Codex guarda automáticamente una copia del estado actual.
+        </p>
+        <button type="button" class="btn btn-sm btn-crimson" id="bk-create-now">+ Crear respaldo ahora</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px">${rowsHtml}</div>
+    `;
+
+    root.querySelector("#bk-create-now")?.addEventListener("click", async () => {
+      try {
+        await api.createBackup();
+        showToast("Respaldo creado correctamente.", "success");
+        await renderList(root);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+
+    root.querySelectorAll("[data-restore-backup]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const fname = btn.dataset.restoreBackup;
+        if (!confirm(`¿Restaurar la base de datos desde “${fname}”? Se guardará una copia de seguridad previa del estado actual.`)) return;
+        try {
+          await api.restoreBackup(fname);
+          closeModal();
+          await loadChronicles();
+          showToast(`Base restaurada desde ${fname}.`, "success");
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+    });
+  };
+
+  openModal("Copias de Seguridad (SQLite)", "", { onMount: (root) => renderList(root) });
+}
+
 export function renderActiveView() {
   const container = document.getElementById("view-container");
   if (!state.overview) {
@@ -734,6 +809,9 @@ export function renderActiveView() {
       break;
     case "scenes":
       renderScenesView(container, ctx);
+      break;
+    case "timeline":
+      renderTimelineView(container, ctx);
       break;
     case "sessions":
       renderSessionsView(container, ctx);
@@ -1166,6 +1244,7 @@ function bindGlobalEvents() {
   });
 
   document.getElementById("btn-open-qr")?.addEventListener("click", openMobileQrModal);
+  document.getElementById("btn-open-backups")?.addEventListener("click", openBackupsModal);
 
   document.getElementById("btn-open-reference").addEventListener("click", () => {
     navigate("reference");

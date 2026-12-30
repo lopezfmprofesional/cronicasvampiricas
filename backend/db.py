@@ -548,6 +548,76 @@ def backup_db_if_needed(db_path: Path | str, max_backups: int = 5) -> Path | Non
     return dest
 
 
+def list_db_backups(db_path: Path | str) -> list[dict[str, Any]]:
+    """Lista las copias de seguridad disponibles ordenadas de más reciente a más antigua."""
+    path = Path(db_path)
+    backup_dir = path.parent / "backups"
+    if not backup_dir.exists():
+        return []
+    files = sorted(backup_dir.glob(f"{path.stem}_*.db"), key=lambda p: p.stat().st_mtime, reverse=True)
+    items: list[dict[str, Any]] = []
+    for fp in files:
+        if not fp.is_file():
+            continue
+        stat = fp.stat()
+        modified = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).replace(microsecond=0).isoformat()
+        items.append(
+            {
+                "filename": fp.name,
+                "size_bytes": int(stat.st_size),
+                "modified_at": modified,
+            }
+        )
+    return items
+
+
+def restore_db_backup(db_path: Path | str, filename: str) -> dict[str, Any]:
+    """Restaura una copia de seguridad SQLite creando primero un respaldo de seguridad del estado actual."""
+    clean = str(filename or "").strip()
+    if not clean or "/" in clean or "\\" in clean or ".." in clean or not clean.endswith(".db"):
+        raise ValueError("Nombre de copia de seguridad inválido.")
+    target = Path(db_path).resolve()
+    backup_dir = (target.parent / "backups").resolve()
+    source = (backup_dir / clean).resolve()
+    try:
+        source.relative_to(backup_dir)
+    except ValueError as exc:
+        raise ValueError("Ruta de copia de seguridad no permitida.") from exc
+    if not source.exists() or not source.is_file():
+        raise LookupError("La copia de seguridad seleccionada no existe.")
+
+    # Validar que el archivo sea una BD SQLite válida de Noctis Codex
+    check_conn = sqlite3.connect(str(source), timeout=15.0)
+    try:
+        has_chron = check_conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chronicles'"
+        ).fetchone()
+        if not has_chron:
+            raise ValueError("El archivo seleccionado no es una copia válida de Noctis Codex.")
+    except sqlite3.DatabaseError as exc:
+        raise ValueError("El archivo seleccionado está dañado o no es una base SQLite válida.") from exc
+    finally:
+        check_conn.close()
+
+    # Guardar estado actual antes de sobreescribir
+    try:
+        backup_db_if_needed(target, max_backups=10)
+    except Exception:
+        pass
+
+    src_conn = sqlite3.connect(str(source), timeout=15.0)
+    dst_conn = sqlite3.connect(str(target), timeout=15.0)
+    try:
+        src_conn.backup(dst_conn)
+    finally:
+        dst_conn.close()
+        src_conn.close()
+
+    # Asegurar esquema migrado por si el backup era de una versión anterior
+    init_db(target, seed_demo=False, create_backup=False)
+    return {"restored": clean, "backups": list_db_backups(target)}
+
+
 def _table_columns(conn: sqlite3.Connection, table_name: str) -> set[str]:
     rows = conn.execute(f"PRAGMA table_info({table_name})").fetchall()
     return {r[1] for r in rows}
@@ -1864,6 +1934,32 @@ def get_public_table_view(
             if w.get("target_character_id") == int(character_id)
         ][:20]
 
+    # Combate público (sin enemigos secretos ni notas tácticas privadas del Narrador)
+    raw_combat = list(overview.get("combat_entries") or [])
+    char_secret_map = {c["id"]: bool(c.get("is_secret")) for c in overview["characters"]}
+    turn_idx = int(overview["chronicle"].get("combat_turn_index") or 0)
+    active_entry_id = None
+    if raw_combat:
+        clamped_idx = max(0, min(len(raw_combat) - 1, turn_idx))
+        active_entry_id = raw_combat[clamped_idx]["id"]
+    visible_combat = []
+    for ent in raw_combat:
+        ent_cid = ent.get("character_id")
+        if ent_cid is not None and char_secret_map.get(ent_cid, False):
+            continue
+        visible_combat.append(
+            {
+                "id": ent["id"],
+                "character_id": ent_cid,
+                "name": ent["name"],
+                "role": ent.get("role", "npc"),
+                "initiative": ent.get("initiative", 0),
+                "celerity_actions": ent.get("celerity_actions", 0),
+                "acted": bool(ent.get("acted")),
+                "is_current": ent["id"] == active_entry_id,
+            }
+        )
+
     return {
         "chronicle": overview["chronicle"],
         "characters": visible_chars,
@@ -1878,6 +1974,11 @@ def get_public_table_view(
         "handouts": handouts,
         "blood_bonds": visible_bonds,
         "whispers": player_whispers,
+        "combat": {
+            "active": len(visible_combat) > 0,
+            "round": int(overview["chronicle"].get("combat_round") or 1),
+            "entries": visible_combat,
+        },
     }
 
 

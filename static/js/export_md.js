@@ -300,3 +300,221 @@ export function printMarkdownPreview(title, markdownText) {
   win.document.close();
   return true;
 }
+
+export function printCharacterSheet(ch, edition = "V5", hideSecrets = true, chronicleTitle = "") {
+  const classic = isClassicEdition(edition);
+  const traits = normalizeTraits(ch.traits, edition);
+  const attrDefs = getAttributesForEdition(edition);
+  const skillDefs = getSkillsForEdition(edition);
+  const discs = Array.isArray(ch.disciplines) ? ch.disciplines : [];
+
+  const dots = (val, max = 5) => {
+    const n = Math.max(0, Math.min(max, Number(val) || 0));
+    let s = "";
+    for (let i = 1; i <= max; i++) {
+      s += `<span class="pdot ${i <= n ? "on" : ""}"></span>`;
+    }
+    return `<span class="pdots">${s}</span>`;
+  };
+  const boxes = (count, marked = [], markChars = []) => {
+    let s = "";
+    for (let i = 0; i < count; i++) {
+      let cls = "";
+      let sym = "";
+      for (let k = 0; k < marked.length; k++) {
+        if (i < marked[k]) {
+          sym = markChars[k];
+          cls = "marked";
+          break;
+        }
+      }
+      s += `<span class="pbox ${cls}">${sym}</span>`;
+    }
+    return `<span class="pboxes">${s}</span>`;
+  };
+
+  const hMax = Math.max(1, Number(ch.health_max) || 7);
+  const hAgg = Math.min(hMax, Number(ch.health_aggravated) || 0);
+  const hSup = Math.min(hMax - hAgg, Number(ch.health_superficial) || 0);
+  const hBash = classic ? Math.min(hMax - hAgg - hSup, Number(ch.health_bashing) || 0) : 0;
+
+  const wMax = Math.max(1, Number(ch.willpower_max) || 6);
+  const wAgg = Math.min(wMax, Number(ch.willpower_aggravated) || 0);
+  const wSup = Math.min(wMax - wAgg, Number(ch.willpower_superficial) || 0);
+
+  const pathLabel = edition === "VDA20"
+    ? (traits.road_name || "Camino de la Humanidad")
+    : edition === "V20"
+      ? (traits.road_name || "Humanidad")
+      : "Humanidad";
+
+  const bloodGridCount = Math.max(10, Math.min(50, Number(ch.blood_pool_max) || 10));
+  const bloodCur = Math.max(0, Math.min(bloodGridCount, Number(ch.blood_pool) || 0));
+
+  const html = `<!doctype html><html lang="es"><head><meta charset="utf-8">
+    <title>Ficha — ${escapeHtml(ch.name)}</title>
+    <style>
+      @page { size: A4; margin: 10mm; }
+      * { box-sizing: border-box; }
+      body { font-family: Georgia, "Times New Roman", serif; color: #1a151b; background: #fff; margin: 0; padding: 14px 18px; font-size: 9.5pt; line-height: 1.28; }
+      .print-bar { text-align: right; margin-bottom: 10px; }
+      .sheet { max-width: 780px; margin: 0 auto; border: 2px solid #4a0e17; padding: 14px 16px; }
+      .sheet-head { text-align: center; border-bottom: 2px solid #4a0e17; padding-bottom: 6px; margin-bottom: 10px; }
+      .sheet-head h1 { margin: 0; font-size: 18pt; letter-spacing: 0.04em; color: #4a0e17; text-transform: uppercase; }
+      .sheet-head .sub { font-size: 8.5pt; color: #5b4942; text-transform: uppercase; letter-spacing: 0.1em; }
+      .sec-title { text-align: center; font-size: 9.5pt; font-weight: 700; text-transform: uppercase; letter-spacing: 0.12em; color: #4a0e17; border-top: 1px solid #9d8b84; border-bottom: 1px solid #9d8b84; margin: 10px 0 6px; padding: 2px 0; background: #f8f3f0; }
+      .cols-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+      .cols-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+      .id-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 12px; font-size: 8.6pt; }
+      .id-row { border-bottom: 1px dotted #b7a8a1; padding: 2px 0; }
+      .id-row strong { color: #4a0e17; }
+      .col-title { text-align: center; font-size: 8.5pt; font-weight: 700; color: #3d2c28; margin-bottom: 3px; text-transform: uppercase; }
+      .trait { display: flex; justify-content: space-between; align-items: center; gap: 4px; padding: 1px 0; font-size: 8.4pt; }
+      .pdots { display: inline-flex; gap: 2.5px; flex-shrink: 0; }
+      .pdot { width: 9px; height: 9px; border: 1px solid #2b1d20; border-radius: 50%; display: inline-block; }
+      .pdot.on { background: #4a0e17; }
+      .pboxes { display: inline-flex; flex-wrap: wrap; gap: 3px; }
+      .pbox { width: 12px; height: 12px; border: 1px solid #2b1d20; display: inline-flex; align-items: center; justify-content: center; font-family: monospace; font-size: 8pt; font-weight: 700; }
+      .pbox.marked { background: #efe4e1; }
+      .center-block { text-align: center; padding: 4px 0; }
+      .center-block .lbl { font-weight: 700; font-size: 8.5pt; text-transform: uppercase; color: #4a0e17; margin-bottom: 3px; display: block; }
+      .blood-grid { display: grid; grid-template-columns: repeat(10, 12px); gap: 3px; justify-content: center; margin-top: 3px; }
+      .small-list { font-size: 8.2pt; margin: 0; padding-left: 14px; }
+      .small-list li { margin-bottom: 2px; }
+      .notes-box { font-size: 8.2pt; white-space: pre-line; border: 1px solid #d5c7c2; padding: 5px 8px; min-height: 28px; }
+      @media print {
+        .print-bar { display: none; }
+        body { padding: 0; }
+        .sheet { border-width: 1.5px; }
+      }
+    </style></head><body>
+    <div class="print-bar"><button onclick="window.print()">🖨 Imprimir / Guardar PDF</button></div>
+    <div class="sheet">
+      <div class="sheet-head">
+        <h1>${escapeHtml(ch.name)}</h1>
+        <div class="sub">${escapeHtml(editionLabel(edition))}${chronicleTitle ? ` · ${escapeHtml(chronicleTitle)}` : ""}${ch.alias ? ` · «${escapeHtml(ch.alias)}»` : ""}</div>
+      </div>
+
+      <div class="id-grid">
+        <div class="id-row"><strong>Jugador:</strong> ${escapeHtml(ch.player_name || "—")}</div>
+        <div class="id-row"><strong>Clan:</strong> ${escapeHtml(ch.clan || "—")}</div>
+        <div class="id-row"><strong>${edition === "VDA20" ? "Corte:" : "Secta:"}</strong> ${escapeHtml(ch.sect || "—")}</div>
+        <div class="id-row"><strong>Generación:</strong> ${escapeHtml(ch.generation || "—")}</div>
+        <div class="id-row"><strong>Sire:</strong> ${escapeHtml(ch.sire || "—")}</div>
+        <div class="id-row"><strong>${edition === "V5" ? "Depredador:" : "Naturaleza:"}</strong> ${escapeHtml((edition === "V5" ? ch.predator_type : ch.nature_demeanor) || "—")}</div>
+        <div class="id-row" style="grid-column:1 / span 2"><strong>Concepto:</strong> ${escapeHtml(ch.concept || "—")}</div>
+        <div class="id-row"><strong>Estado:</strong> ${escapeHtml(ch.status || "Activo")}</div>
+      </div>
+
+      <div class="sec-title">Atributos</div>
+      <div class="cols-3">
+        ${attrDefs.map((col) => `
+          <div>
+            <div class="col-title">${escapeHtml(col.group)}</div>
+            ${col.items.map((n) => `<div class="trait"><span>${escapeHtml(n)}</span>${dots(traits.attributes[n] ?? 1, 5)}</div>`).join("")}
+          </div>`).join("")}
+      </div>
+
+      <div class="sec-title">Habilidades</div>
+      <div class="cols-3">
+        ${skillDefs.map((col) => `
+          <div>
+            <div class="col-title">${escapeHtml(col.group)}</div>
+            ${col.items.map((n) => `<div class="trait"><span>${escapeHtml(n)}</span>${dots(traits.skills[n] ?? 0, 5)}</div>`).join("")}
+          </div>`).join("")}
+      </div>
+
+      <div class="sec-title">Ventajas y Disciplinas</div>
+      <div class="cols-3">
+        <div>
+          <div class="col-title">Disciplinas</div>
+          ${discs.length
+            ? discs.map((d) => `<div class="trait"><span>${escapeHtml(d.name)}</span>${dots(d.level, 5)}</div>`).join("")
+            : `<div style="font-size:8pt;color:#777">—</div>`}
+        </div>
+        <div>
+          <div class="col-title">Trasfondos / Ventajas / Defectos</div>
+          ${traits.advantages.length
+            ? traits.advantages.map((a) => `<div class="trait"><span><strong>${escapeHtml(a.kind.slice(0, 1))}:</strong> ${escapeHtml(a.name)}</span>${dots(a.rating, 5)}</div>`).join("")
+            : `<div style="font-size:8pt;color:#777">—</div>`}
+          ${traits.merits_flaws ? `<div style="font-size:7.6pt;margin-top:4px;color:#444">${escapeHtml(traits.merits_flaws)}</div>` : ""}
+        </div>
+        <div>
+          <div class="col-title">Especialidades ${classic ? "y Virtudes" : ""}</div>
+          ${traits.specialties.length
+            ? `<ul class="small-list">${traits.specialties.map((sp) => `<li>${sp.skill ? `<strong>${escapeHtml(sp.skill)}:</strong> ` : ""}${escapeHtml(sp.name)}</li>`).join("")}</ul>`
+            : `<div style="font-size:8pt;color:#777;margin-bottom:4px">Sin especialidades</div>`}
+          ${classic ? `<div style="margin-top:6px">${V20_VIRTUES.map((v) => `<div class="trait"><span>${escapeHtml(v)}</span>${dots(traits.virtues[v] ?? 1, 5)}</div>`).join("")}</div>` : ""}
+        </div>
+      </div>
+
+      <div class="sec-title">Marcadores</div>
+      <div class="cols-3">
+        <div class="center-block">
+          <span class="lbl">${escapeHtml(pathLabel)}</span>
+          ${dots(ch.humanity ?? 7, 10)}
+          ${edition === "V5" ? `<div style="font-size:7.6pt;margin-top:3px">Manchas: ${ch.stains || 0}</div>` : ""}
+        </div>
+        <div class="center-block">
+          <span class="lbl">Fuerza de Voluntad (${wMax})</span>
+          <div>${dots(wMax, Math.max(10, wMax))}</div>
+          <div style="margin-top:4px">${boxes(Math.max(10, wMax), [wAgg, wAgg + wSup], ["X", "/"])}</div>
+        </div>
+        <div class="center-block">
+          <span class="lbl">Salud (${hMax})</span>
+          <div>${boxes(hMax, classic ? [hAgg, hAgg + hSup, hAgg + hSup + hBash] : [hAgg, hAgg + hSup], classic ? ["*", "X", "/"] : ["X", "/"])}</div>
+          <div style="font-size:7.2pt;margin-top:3px;color:#555">${classic ? "/ Contund. · X Letal · * Agrav." : "/ Superficial · X Agravado"}</div>
+        </div>
+      </div>
+
+      <div class="cols-2" style="margin-top:8px">
+        <div class="center-block">
+          ${edition === "V5"
+            ? `<span class="lbl">Ansia (${ch.hunger ?? 0}/5) · Potencia de Sangre (${ch.blood_potency ?? 1})</span>
+               <div>${boxes(5, [ch.hunger ?? 0], ["♦"])}</div>`
+            : `<span class="lbl">Reserva de Sangre (${bloodCur}/${bloodGridCount})</span>
+               <div class="blood-grid">${Array.from({ length: bloodGridCount }, (_, i) => `<span class="pbox ${i < bloodCur ? "marked" : ""}">${i < bloodCur ? "●" : ""}</span>`).join("")}</div>`}
+        </div>
+        <div class="center-block">
+          <span class="lbl">Experiencia (PX)</span>
+          <div style="font-size:8.4pt">Total: <strong>${traits.xp_total}</strong> · Gastados: <strong>${traits.xp_spent}</strong> · Disponibles: <strong>${traits.xp_total - traits.xp_spent}</strong></div>
+        </div>
+      </div>
+
+      ${(traits.gear.length || traits.retainers.length) ? `
+      <div class="sec-title">Equipo, Armas y Retenedores</div>
+      <div class="cols-2">
+        <div>
+          <div class="col-title">Equipo y Armas</div>
+          ${traits.gear.length
+            ? `<ul class="small-list">${traits.gear.map((g) => `<li><strong>${escapeHtml(g.name)}</strong> (${escapeHtml(g.kind || "Equipo")}${g.rating ? `, ${escapeHtml(g.rating)}` : ""})${g.notes ? ` — ${escapeHtml(g.notes)}` : ""}</li>`).join("")}</ul>`
+            : `<div style="font-size:8pt;color:#777">—</div>`}
+        </div>
+        <div>
+          <div class="col-title">Refugios, Ghouls y Contactos</div>
+          ${traits.retainers.length
+            ? `<ul class="small-list">${traits.retainers.map((r) => `<li><strong>${escapeHtml(r.name)}</strong> (${escapeHtml(r.role || "Aliado")} ${r.rating || 1}/5)${r.notes ? ` — ${escapeHtml(r.notes)}` : ""}</li>`).join("")}</ul>`
+            : `<div style="font-size:8pt;color:#777">—</div>`}
+        </div>
+      </div>` : ""}
+
+      <div class="sec-title">Trasfondo y Notas</div>
+      <div class="cols-2">
+        <div>
+          <div class="col-title">Piedras de Toque / Ambición</div>
+          <div class="notes-box">${escapeHtml([ch.touchstones, ch.ambition_desire].filter(Boolean).join("\n") || "—")}</div>
+        </div>
+        <div>
+          <div class="col-title">Notas${!hideSecrets && ch.secret_notes ? " (incluye secretos ST)" : ""}</div>
+          <div class="notes-box">${escapeHtml([ch.notes, !hideSecrets && ch.secret_notes ? `[SECRETO] ${ch.secret_notes}` : ""].filter(Boolean).join("\n") || "—")}</div>
+        </div>
+      </div>
+    </div>
+  </body></html>`;
+
+  const win = window.open("", "_blank", "width=880,height=780");
+  if (!win) return false;
+  win.document.write(html);
+  win.document.close();
+  return true;
+}

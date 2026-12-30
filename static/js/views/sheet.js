@@ -25,7 +25,7 @@ import {
   exportCharacterMarkdown,
   downloadTextFile,
   slugFilename,
-  printMarkdownPreview,
+  printCharacterSheet,
 } from "../export_md.js";
 
 function renderDotTrack(category, name, value, max = 5) {
@@ -425,8 +425,12 @@ export function openCharacterSheetModal(ctx, characterId) {
     });
 
     root.querySelector("#sheet-print")?.addEventListener("click", () => {
-      const md = exportCharacterMarkdown(ch, edition, ctx.state.hideSecrets);
-      const ok = printMarkdownPreview(ch.name, md);
+      const ok = printCharacterSheet(
+        ch,
+        edition,
+        ctx.state.hideSecrets,
+        ctx.state.overview?.chronicle?.title || "",
+      );
       if (!ok) ctx.showToast("El navegador bloqueó la ventana de impresión.", "error");
     });
 

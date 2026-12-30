@@ -264,7 +264,7 @@ function computeTrackerPatch(myChar, ed, action) {
 
 function renderTable(data) {
   lastData = data;
-  const { chronicle, characters, scenes, key_points, clocks, relationships, rolls, domains, map_pins, handouts, whispers } = data;
+  const { chronicle, characters, scenes, key_points, clocks, relationships, rolls, domains, map_pins, handouts, whispers, combat } = data;
   const ed = chronicle.edition || "V5";
 
   document.getElementById("mesa-title").textContent = chronicle.title;
@@ -400,9 +400,40 @@ function renderTable(data) {
         `<span class="badge badge-gold">${escapeHtml(d.name)} · ${escapeHtml(d.masquerade_status)}</span>`).join("")}</div>`
     : "";
 
+  const combatHtml = combat && combat.active ? `
+    <section class="card card-crimson mesa-span-2">
+      <div class="card-header" style="margin-bottom:8px;flex-wrap:wrap;gap:6px">
+        <h2>🗡 Combate en curso</h2>
+        <span class="badge badge-gold mono">${ed === "V5" ? `Turno ${combat.round}` : `Asalto ${combat.round}`}</span>
+      </div>
+      <div class="mesa-combat-list">
+        ${combat.entries.map((ent) => {
+          const isMe = myChar && ent.character_id === myChar.id;
+          const rCls = ent.role === "pc" ? "badge-gold" : ent.role === "antagonist" ? "badge-crimson" : "badge-violet";
+          return `
+            <div class="mesa-combat-row ${ent.is_current ? "is-current" : ""} ${ent.acted ? "acted" : ""}">
+              <span class="mesa-combat-init mono">${ent.initiative}</span>
+              <div style="flex:1;min-width:0">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  <strong>${escapeHtml(ent.name)}</strong>
+                  ${isMe ? `<span class="badge badge-emerald">Tú</span>` : ""}
+                  <span class="badge ${rCls}">${roleLabel(ent.role)}</span>
+                  ${ed !== "V5" && ent.celerity_actions > 0 ? `<span class="badge badge-amber">Cel. +${ent.celerity_actions}</span>` : ""}
+                </div>
+              </div>
+              <div class="badges">
+                ${ent.is_current ? `<span class="badge badge-crimson">▶ Turno actual</span>` : ""}
+                ${ent.acted ? `<span class="badge">✓ Actuó</span>` : ""}
+              </div>
+            </div>`;
+        }).join("")}
+      </div>
+    </section>` : "";
+
   const root = document.getElementById("mesa-root");
   const myTrackersHtml = myChar ? renderMyTrackersCard(myChar, ed) : "";
   root.innerHTML = `
+    ${combatHtml}
     ${myTrackersHtml}
     ${whispersHtml}
     ${handoutsHtml}

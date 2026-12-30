@@ -170,4 +170,9 @@ export const api = {
       ? `/api/network-info?chronicle=${encodeURIComponent(chronicleId)}`
       : "/api/network-info"),
   qrSvgUrl: (text) => `/api/qr.svg?text=${encodeURIComponent(text)}`,
+
+  // Copias de seguridad SQLite
+  listBackups: () => request("/api/backups"),
+  createBackup: () => request("/api/backups", { method: "POST" }),
+  restoreBackup: (filename) => request("/api/backups/restore", { method: "POST", body: { filename } }),
 };

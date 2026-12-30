@@ -218,6 +218,7 @@ class TestDatabaseAndAPI(unittest.TestCase):
             "/js/audio_bar.js",
             "/js/views/wizard.js",
             "/js/views/codex.js",
+            "/js/views/timeline.js",
         ]:
             st, h, content = self._req("GET", asset)
             self.assertEqual(st, 200, f"Fallo cargando {asset}")
@@ -1074,6 +1075,59 @@ class TestDatabaseAndAPI(unittest.TestCase):
             self.assertEqual(len(ov_mig["stories"]), 1)
             self.assertEqual(ov_mig["sessions"][0]["story_id"], ov_mig["stories"][0]["id"])
             self.assertEqual(ov_mig["scenes"][0]["session_id"], 10)
+
+    def test_public_combat_visibility_and_backups_restore(self):
+        # 1. Combate público en /mesa: oculta personajes secretos y marca turno actual
+        st, _, ch = self._req("POST", "/api/chronicles", {"title": "Combate Público V5", "edition": "V5"})
+        self.assertEqual(st, 201)
+        cid = ch["id"]
+
+        st, _, pc = self._req("POST", f"/api/chronicles/{cid}/characters", {"role": "pc", "name": "Elena"})
+        self.assertEqual(st, 201)
+        st, _, secret_enemy = self._req("POST", f"/api/chronicles/{cid}/characters", {
+            "role": "antagonist", "name": "Asesino Oculto", "is_secret": True,
+        })
+        self.assertEqual(st, 201)
+
+        self._req("POST", f"/api/chronicles/{cid}/combat", {"character_id": pc["id"], "initiative": 12, "notes": "Táctica ST"})
+        self._req("POST", f"/api/chronicles/{cid}/combat", {"character_id": secret_enemy["id"], "initiative": 15})
+        self._req("PATCH", f"/api/chronicles/{cid}/combat/state", {"combat_round": 2, "combat_turn_index": 1})
+
+        st, _, pub = self._req("GET", f"/api/public/chronicles/{cid}/table")
+        self.assertEqual(st, 200)
+        self.assertTrue(pub["combat"]["active"])
+        self.assertEqual(pub["combat"]["round"], 2)
+        self.assertEqual(len(pub["combat"]["entries"]), 1)
+        self.assertEqual(pub["combat"]["entries"][0]["name"], "Elena")
+        self.assertTrue(pub["combat"]["entries"][0]["is_current"])
+        self.assertNotIn("notes", pub["combat"]["entries"][0])
+
+        # 2. Copias de seguridad: crear, listar, modificar BD y restaurar
+        st, _, created_bk = self._req("POST", "/api/backups")
+        self.assertEqual(st, 201)
+        bk_name = created_bk["created"]
+        self.assertTrue(bk_name and bk_name.endswith(".db"))
+
+        st, _, listed = self._req("GET", "/api/backups")
+        self.assertEqual(st, 200)
+        self.assertTrue(any(b["filename"] == bk_name for b in listed["backups"]))
+
+        # Añadir crónica nueva después del backup
+        st, _, extra = self._req("POST", "/api/chronicles", {"title": "Crónica Temporal a Revertir", "edition": "V20"})
+        self.assertEqual(st, 201)
+        st, _, before_restore = self._req("GET", "/api/chronicles")
+        self.assertTrue(any(c["title"] == "Crónica Temporal a Revertir" for c in before_restore["chronicles"]))
+
+        # Restaurar y verificar que se revirtió la crónica añadida
+        st, _, restored = self._req("POST", "/api/backups/restore", {"filename": bk_name})
+        self.assertEqual(st, 200)
+        self.assertEqual(restored["restored"], bk_name)
+        st, _, after_restore = self._req("GET", "/api/chronicles")
+        self.assertFalse(any(c["title"] == "Crónica Temporal a Revertir" for c in after_restore["chronicles"]))
+
+        # Rechazar traversal en restore
+        st, _, _ = self._req("POST", "/api/backups/restore", {"filename": "../evil.db"})
+        self.assertEqual(st, 400)
 
 
 class TestQRCode(unittest.TestCase):

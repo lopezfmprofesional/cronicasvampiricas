@@ -21,6 +21,26 @@ import {
 
 const viewFilter = { storyId: "", sessionId: "", status: "" };
 
+function loadCollapsedSet(key) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(key) || "[]");
+    return new Set(Array.isArray(raw) ? raw.map(Number) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveCollapsedSet(key, set) {
+  try {
+    localStorage.setItem(key, JSON.stringify([...set]));
+  } catch {
+    // ignorar cuota
+  }
+}
+
+const collapsedStories = loadCollapsedSet("vtm_collapsed_stories");
+const collapsedSessions = loadCollapsedSet("vtm_collapsed_sessions");
+
 function scenesForSession(sess, allScenes) {
   return allScenes
     .filter((sc) => (sc.session_id ? sc.session_id === sess.id : sc.session_number === sess.session_number))
@@ -75,12 +95,14 @@ export function renderScenesView(container, ctx) {
     const filteredScenes = viewFilter.status
       ? linked.filter((sc) => sc.status === viewFilter.status)
       : linked;
+    const isCollapsed = collapsedSessions.has(sess.id);
 
     return `
-      <article class="card session-card">
+      <article class="card session-card ${isCollapsed ? "is-collapsed" : ""}">
         <div class="session-card-header">
           <div style="min-width:0">
             <div class="badges" style="margin-bottom:4px">
+              <button type="button" class="collapse-btn" data-toggle-session="${sess.id}" title="${isCollapsed ? "Desplegar sesión" : "Plegar sesión"}">${isCollapsed ? "▸" : "▾"}</button>
               <span class="badge badge-gold mono">Sesión ${sess.session_number}</span>
               <span class="badge">${linked.length} escena(s)</span>
               ${sess.xp_awarded ? `<span class="badge badge-emerald">+${sess.xp_awarded} PX</span>` : ""}
@@ -98,32 +120,38 @@ export function renderScenesView(container, ctx) {
           </div>
         </div>
 
-        ${sess.recap ? `<div class="scene-block" style="margin-top:8px"><div class="scene-block-label">En la noche anterior…</div><div style="white-space:pre-line">${escapeHtml(sess.recap)}</div></div>` : ""}
-        ${(sess.highlights || sess.next_hooks) ? `
-          <div class="scene-sections" style="margin-top:8px">
-            ${sess.highlights ? `<div class="scene-block"><div class="scene-block-label">Decisiones y momentos clave</div><div style="white-space:pre-line">${escapeHtml(sess.highlights)}</div></div>` : ""}
-            ${sess.next_hooks ? `<div class="scene-block"><div class="scene-block-label">Ganchos próxima sesión</div><div style="white-space:pre-line">${escapeHtml(sess.next_hooks)}</div></div>` : ""}
-          </div>` : ""}
-        ${sess.xp_notes ? `<div class="muted" style="font-size:0.76rem;margin-top:6px"><strong>Detalle PX:</strong> ${escapeHtml(sess.xp_notes)}</div>` : ""}
+        ${isCollapsed ? "" : `
+          ${sess.recap ? `<div class="scene-block" style="margin-top:8px"><div class="scene-block-label">En la noche anterior…</div><div style="white-space:pre-line">${escapeHtml(sess.recap)}</div></div>` : ""}
+          ${(sess.highlights || sess.next_hooks) ? `
+            <div class="scene-sections" style="margin-top:8px">
+              ${sess.highlights ? `<div class="scene-block"><div class="scene-block-label">Decisiones y momentos clave</div><div style="white-space:pre-line">${escapeHtml(sess.highlights)}</div></div>` : ""}
+              ${sess.next_hooks ? `<div class="scene-block"><div class="scene-block-label">Ganchos próxima sesión</div><div style="white-space:pre-line">${escapeHtml(sess.next_hooks)}</div></div>` : ""}
+            </div>` : ""}
+          ${sess.xp_notes ? `<div class="muted" style="font-size:0.76rem;margin-top:6px"><strong>Detalle PX:</strong> ${escapeHtml(sess.xp_notes)}</div>` : ""}
 
-        ${!ctx.state.hideSecrets && sess.secret_notes ? `
-          <div class="secret-box">
-            <div class="secret-box-title">Notas secretas de la sesión</div>
-            <div style="white-space:pre-line">${escapeHtml(sess.secret_notes)}</div>
-          </div>` : ""}
+          ${!ctx.state.hideSecrets && sess.secret_notes ? `
+            <div class="secret-box">
+              <div class="secret-box-title">Notas secretas de la sesión</div>
+              <div style="white-space:pre-line">${escapeHtml(sess.secret_notes)}</div>
+            </div>` : ""}
 
-        <div class="session-scenes">
-          <div class="partida-scenes-label">
-            <span>Escenas de la Sesión ${sess.session_number}</span>
-            <span class="muted">${filteredScenes.length}${viewFilter.status ? ` de ${linked.length}` : ""}</span>
+          <div class="session-scenes">
+            <div class="partida-scenes-label">
+              <span>Escenas de la Sesión ${sess.session_number}</span>
+              <span class="muted">${filteredScenes.length}${viewFilter.status ? ` de ${linked.length}` : ""}</span>
+            </div>
+            ${filteredScenes.length
+              ? `<div class="scene-list">${filteredScenes.map((sc, idx) => renderSceneCard(sc, charMap, ctx.state.hideSecrets, {
+                  canMoveUp: !viewFilter.status && idx > 0,
+                  canMoveDown: !viewFilter.status && idx < filteredScenes.length - 1,
+                  sessionId: sess.id,
+                })).join("")}</div>`
+              : `<div class="partida-scenes-empty">
+                   <span>${viewFilter.status ? "Ninguna escena coincide con el filtro de estado." : "Esta sesión todavía no tiene escenas."}</span>
+                   <button class="btn btn-xs btn-gold" data-add-scene-to="${sess.id}">+ Añadir primera escena</button>
+                 </div>`}
           </div>
-          ${filteredScenes.length
-            ? `<div class="scene-list">${filteredScenes.map((sc) => renderSceneCard(sc, charMap, ctx.state.hideSecrets)).join("")}</div>`
-            : `<div class="partida-scenes-empty">
-                 <span>${viewFilter.status ? "Ninguna escena coincide con el filtro de estado." : "Esta sesión todavía no tiene escenas."}</span>
-                 <button class="btn btn-xs btn-gold" data-add-scene-to="${sess.id}">+ Añadir primera escena</button>
-               </div>`}
-        </div>
+        `}
       </article>`;
   };
 
@@ -147,12 +175,14 @@ export function renderScenesView(container, ctx) {
         : stSessions;
       const stSceneCount = stSessions.reduce((acc, s) => acc + scenesForSession(s, allScenes).length, 0);
       const stXp = stSessions.reduce((acc, s) => acc + (Number(s.xp_awarded) || 0), 0);
+      const isStCollapsed = collapsedStories.has(st.id);
 
       return `
-        <section class="card story-card">
+        <section class="card story-card ${isStCollapsed ? "is-collapsed" : ""}">
           <div class="story-header">
             <div style="min-width:0">
               <div class="badges" style="margin-bottom:5px">
+                <button type="button" class="collapse-btn" data-toggle-story="${st.id}" title="${isStCollapsed ? "Desplegar partida" : "Plegar partida"}">${isStCollapsed ? "▸" : "▾"}</button>
                 <span class="badge badge-crimson mono">Partida ${st.story_number}</span>
                 <span class="badge ${statusBadgeClass(st.status)}">${escapeHtml(st.status || "En curso")}</span>
                 <span class="badge">${stSessions.length} sesión(es)</span>
@@ -169,27 +199,29 @@ export function renderScenesView(container, ctx) {
             </div>
           </div>
 
-          ${st.synopsis ? `<p class="soft" style="font-size:0.88rem;margin:8px 0 0">${escapeHtml(st.synopsis)}</p>` : ""}
-          ${st.themes ? `<div class="muted" style="font-size:0.78rem;margin-top:5px"><strong>Temas:</strong> ${escapeHtml(st.themes)}</div>` : ""}
-          ${st.notes ? `<div class="muted" style="font-size:0.78rem;margin-top:4px;white-space:pre-line">${escapeHtml(st.notes)}</div>` : ""}
-          ${!ctx.state.hideSecrets && st.secret_notes ? `
-            <div class="secret-box">
-              <div class="secret-box-title">Notas secretas de la partida</div>
-              <div style="white-space:pre-line">${escapeHtml(st.secret_notes)}</div>
-            </div>` : ""}
+          ${isStCollapsed ? "" : `
+            ${st.synopsis ? `<p class="soft" style="font-size:0.88rem;margin:8px 0 0">${escapeHtml(st.synopsis)}</p>` : ""}
+            ${st.themes ? `<div class="muted" style="font-size:0.78rem;margin-top:5px"><strong>Temas:</strong> ${escapeHtml(st.themes)}</div>` : ""}
+            ${st.notes ? `<div class="muted" style="font-size:0.78rem;margin-top:4px;white-space:pre-line">${escapeHtml(st.notes)}</div>` : ""}
+            ${!ctx.state.hideSecrets && st.secret_notes ? `
+              <div class="secret-box">
+                <div class="secret-box-title">Notas secretas de la partida</div>
+                <div style="white-space:pre-line">${escapeHtml(st.secret_notes)}</div>
+              </div>` : ""}
 
-          <div class="story-sessions">
-            <div class="partida-scenes-label">
-              <span>Sesiones de la Partida ${st.story_number}</span>
-              <span class="muted">${filteredSessions.length}${viewFilter.sessionId ? ` de ${stSessions.length}` : ""}</span>
+            <div class="story-sessions">
+              <div class="partida-scenes-label">
+                <span>Sesiones de la Partida ${st.story_number}</span>
+                <span class="muted">${filteredSessions.length}${viewFilter.sessionId ? ` de ${stSessions.length}` : ""}</span>
+              </div>
+              ${filteredSessions.length
+                ? `<div style="display:flex;flex-direction:column;gap:14px">${filteredSessions.map(renderSessionBlock).join("")}</div>`
+                : `<div class="partida-scenes-empty">
+                     <span>${viewFilter.sessionId ? "La sesión filtrada no pertenece a esta partida." : "Esta partida todavía no tiene sesiones."}</span>
+                     <button class="btn btn-xs btn-gold" data-add-session-to="${st.id}">+ Añadir primera sesión</button>
+                   </div>`}
             </div>
-            ${filteredSessions.length
-              ? `<div style="display:flex;flex-direction:column;gap:14px">${filteredSessions.map(renderSessionBlock).join("")}</div>`
-              : `<div class="partida-scenes-empty">
-                   <span>${viewFilter.sessionId ? "La sesión filtrada no pertenece a esta partida." : "Esta partida todavía no tiene sesiones."}</span>
-                   <button class="btn btn-xs btn-gold" data-add-session-to="${st.id}">+ Añadir primera sesión</button>
-                 </div>`}
-          </div>
+          `}
         </section>`;
     }).join("");
 
@@ -255,6 +287,7 @@ export function renderScenesView(container, ctx) {
         ${SCENE_STATUSES.map((st) => `<option value="${st}" ${viewFilter.status === st ? "selected" : ""}>${st}</option>`).join("")}
       </select>
       <button class="btn btn-sm btn-ghost" id="sf-clear">Limpiar</button>
+      <button class="btn btn-sm btn-ghost" id="sf-toggle-all" title="Plegar o desplegar todas las partidas y sesiones">⇕ Plegar / Desplegar todo</button>
     </div>
 
     <div style="display:flex;flex-direction:column;gap:20px">${bodyHtml}</div>
@@ -297,6 +330,73 @@ export function renderScenesView(container, ctx) {
     viewFilter.sessionId = "";
     viewFilter.status = "";
     renderScenesView(container, ctx);
+  });
+
+  container.querySelector("#sf-toggle-all")?.addEventListener("click", () => {
+    const anyExpanded = allStories.some((st) => !collapsedStories.has(st.id))
+      || allSessions.some((s) => !collapsedSessions.has(s.id));
+    if (anyExpanded) {
+      allStories.forEach((st) => collapsedStories.add(st.id));
+      allSessions.forEach((s) => collapsedSessions.add(s.id));
+    } else {
+      allStories.forEach((st) => collapsedStories.delete(st.id));
+      allSessions.forEach((s) => collapsedSessions.delete(s.id));
+    }
+    saveCollapsedSet("vtm_collapsed_stories", collapsedStories);
+    saveCollapsedSet("vtm_collapsed_sessions", collapsedSessions);
+    renderScenesView(container, ctx);
+  });
+
+  container.querySelectorAll("[data-toggle-story]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = Number(btn.dataset.toggleStory);
+      if (collapsedStories.has(id)) collapsedStories.delete(id);
+      else collapsedStories.add(id);
+      saveCollapsedSet("vtm_collapsed_stories", collapsedStories);
+      renderScenesView(container, ctx);
+    });
+  });
+
+  container.querySelectorAll("[data-toggle-session]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = Number(btn.dataset.toggleSession);
+      if (collapsedSessions.has(id)) collapsedSessions.delete(id);
+      else collapsedSessions.add(id);
+      saveCollapsedSet("vtm_collapsed_sessions", collapsedSessions);
+      renderScenesView(container, ctx);
+    });
+  });
+
+  const moveSceneInSession = async (sceneId, sessionId, direction) => {
+    const sess = allSessions.find((s) => s.id === sessionId);
+    if (!sess) return;
+    const ordered = scenesForSession(sess, ctx.state.overview.scenes || []);
+    const idx = ordered.findIndex((s) => s.id === sceneId);
+    const swapIdx = idx + direction;
+    if (idx < 0 || swapIdx < 0 || swapIdx >= ordered.length) return;
+    const tmp = ordered[idx];
+    ordered[idx] = ordered[swapIdx];
+    ordered[swapIdx] = tmp;
+    try {
+      for (let i = 0; i < ordered.length; i++) {
+        const desiredOrder = i + 1;
+        if ((ordered[i].scene_order || 1) !== desiredOrder) {
+          await ctx.api.updateScene(ordered[i].id, { scene_order: desiredOrder });
+        }
+      }
+      await ctx.reloadOverview();
+      renderScenesView(container, ctx);
+    } catch (err) {
+      ctx.showToast(err.message, "error");
+    }
+  };
+  container.querySelectorAll("[data-move-scene-up]").forEach((btn) => {
+    btn.addEventListener("click", () =>
+      moveSceneInSession(Number(btn.dataset.moveSceneUp), Number(btn.dataset.sessId), -1));
+  });
+  container.querySelectorAll("[data-move-scene-down]").forEach((btn) => {
+    btn.addEventListener("click", () =>
+      moveSceneInSession(Number(btn.dataset.moveSceneDown), Number(btn.dataset.sessId), 1));
   });
 
   // Acciones de Partida (stories)
@@ -501,12 +601,17 @@ export function openStoryModal(ctx, existing = null) {
   });
 }
 
-function renderSceneCard(sc, charMap, hideSecrets) {
+function renderSceneCard(sc, charMap, hideSecrets, reorder = null) {
   const tags = (sc.character_ids || [])
     .map((id) => charMap.get(id))
     .filter((c) => c && (!hideSecrets || !c.is_secret))
     .map((c) => `<button type="button" class="badge badge-click ${c.role === "pc" ? "badge-gold" : c.role === "antagonist" ? "badge-crimson" : "badge-violet"}" data-open-sheet="${c.id}" title="Abrir hoja de ${escapeHtml(c.name)}">${escapeHtml(c.name)}</button>`)
     .join("");
+
+  const reorderBtns = reorder ? `
+    <button type="button" class="icon-btn" data-move-scene-up="${sc.id}" data-sess-id="${reorder.sessionId}" ${reorder.canMoveUp ? "" : "disabled"} title="Subir escena" style="width:24px;height:24px;font-size:0.7rem">▲</button>
+    <button type="button" class="icon-btn" data-move-scene-down="${sc.id}" data-sess-id="${reorder.sessionId}" ${reorder.canMoveDown ? "" : "disabled"} title="Bajar escena" style="width:24px;height:24px;font-size:0.7rem">▼</button>
+  ` : "";
 
   return `
     <article class="card scene-card status-${slugClass(sc.status)}">
@@ -522,6 +627,7 @@ function renderSceneCard(sc, charMap, hideSecrets) {
           ${sc.location ? `<div class="muted" style="font-size:0.82rem">⌖ ${escapeHtml(sc.location)}</div>` : ""}
         </div>
         <div class="card-actions">
+          ${reorderBtns}
           <select data-scene-status="${sc.id}" style="background:var(--bg-input);border:1px solid var(--border-strong);color:var(--text);border-radius:6px;padding:3px 6px;font-size:0.78rem">
             ${SCENE_STATUSES.map((st) => `<option value="${st}" ${sc.status === st ? "selected" : ""}>${st}</option>`).join("")}
           </select>

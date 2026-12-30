@@ -52,6 +52,10 @@
           <span>Partidas y Sesiones</span>
           <span class="nav-badge" id="badge-scenes">0</span>
         </button>
+        <button class="nav-item" data-view="timeline">
+          <span class="nav-icon">⏳</span>
+          <span>Línea Temporal</span>
+        </button>
         <button class="nav-item" data-view="domains">
           <span class="nav-icon">🏰</span>
           <span>Dominios y Feudos</span>
@@ -105,6 +109,7 @@
             <button class="btn btn-sm btn-ghost" id="btn-edit-chronicle" title="Editar crónica actual">Editar</button>
             <button class="btn btn-sm btn-ghost" id="btn-export-chronicle" title="Exportar crónica a JSON">Exportar</button>
             <button class="btn btn-sm btn-ghost" id="btn-import-chronicle" title="Importar crónica desde JSON">Importar</button>
+            <button class="btn btn-sm btn-ghost" id="btn-open-backups" title="Listar y restaurar copias de seguridad SQLite">💾 Respaldos</button>
             <input type="file" id="import-file-input" accept="application/json,.json" hidden />
           </div>
         </div>
