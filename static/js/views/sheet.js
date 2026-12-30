@@ -14,8 +14,15 @@ import {
   roleLabel,
   formatDots,
   renderCharacterTrackers,
+  getCharacterAlerts,
 } from "../utils.js";
 import { openCharacterModal } from "./characters.js";
+import {
+  exportCharacterMarkdown,
+  downloadTextFile,
+  slugFilename,
+  printMarkdownPreview,
+} from "../export_md.js";
 
 function renderDotTrack(category, name, value, max = 5) {
   let pips = "";
@@ -38,6 +45,7 @@ export function openCharacterSheetModal(ctx, characterId) {
     const attrDefs = getAttributesForEdition(edition);
     const skillDefs = getSkillsForEdition(edition);
     const discs = Array.isArray(ch.disciplines) ? ch.disciplines : [];
+    const alerts = getCharacterAlerts(ch, edition).alerts;
     const totalPool = combo.reduce((sum, item) => sum + (Number(item.value) || 0), 0);
 
     const makeTraitRow = (cat, name, value, isAttr = false) => {
@@ -109,20 +117,26 @@ export function openCharacterSheetModal(ctx, characterId) {
     const html = `
       <div class="sheet-wrap">
         <div class="sheet-top">
-          <div>
-            <div class="badges" style="margin-bottom:4px">
-              <span class="badge ${ch.role === "pc" ? "badge-gold" : ch.role === "antagonist" ? "badge-crimson" : "badge-violet"}">${roleLabel(ch.role)}</span>
-              <span class="edition-badge ${editionBadgeClass(edition)}">${editionLabel(edition)}</span>
-              ${ch.clan ? `<span class="badge">${escapeHtml(ch.clan)}</span>` : ""}
-              ${ch.sect ? `<span class="badge">${escapeHtml(ch.sect)}</span>` : ""}
-              ${ch.generation ? `<span class="badge">Gen. ${escapeHtml(ch.generation)}</span>` : ""}
-            </div>
-            <div class="muted" style="font-size:0.84rem">
-              ${ch.concept ? escapeHtml(ch.concept) : "Sin concepto registrado"}
-              ${ch.player_name ? ` · <span class="text-gold">Jugador: ${escapeHtml(ch.player_name)}</span>` : ""}
+          <div style="display:flex;gap:12px;align-items:flex-start;min-width:0">
+            ${ch.portrait_url ? `<img src="${escapeHtml(ch.portrait_url)}" alt="${escapeHtml(ch.name)}" class="avatar-lg" />` : ""}
+            <div>
+              <div class="badges" style="margin-bottom:4px">
+                <span class="badge ${ch.role === "pc" ? "badge-gold" : ch.role === "antagonist" ? "badge-crimson" : "badge-violet"}">${roleLabel(ch.role)}</span>
+                <span class="edition-badge ${editionBadgeClass(edition)}">${editionLabel(edition)}</span>
+                ${ch.clan ? `<span class="badge">${escapeHtml(ch.clan)}</span>` : ""}
+                ${ch.sect ? `<span class="badge">${escapeHtml(ch.sect)}</span>` : ""}
+                ${ch.generation ? `<span class="badge">Gen. ${escapeHtml(ch.generation)}</span>` : ""}
+                ${alerts.map((a) => `<span class="badge badge-${a.level}">${escapeHtml(a.text)}</span>`).join("")}
+              </div>
+              <div class="muted" style="font-size:0.84rem">
+                ${ch.concept ? escapeHtml(ch.concept) : "Sin concepto registrado"}
+                ${ch.player_name ? ` · <span class="text-gold">Jugador: ${escapeHtml(ch.player_name)}</span>` : ""}
+              </div>
             </div>
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn btn-sm" id="sheet-export-md" title="Descargar hoja en Markdown">📄 MD</button>
+            <button type="button" class="btn btn-sm" id="sheet-print" title="Vista imprimible / PDF">🖨 Imprimir</button>
             <button type="button" class="btn btn-sm" id="sheet-edit-base">✎ Editar ficha</button>
             <button type="button" class="btn btn-sm btn-ghost" id="sheet-open-ref">📖 Reglas</button>
           </div>
@@ -221,6 +235,19 @@ export function openCharacterSheetModal(ctx, characterId) {
     // Editar ficha base
     root.querySelector("#sheet-edit-base")?.addEventListener("click", () => {
       openCharacterModal(ctx, ch, ch.role);
+    });
+
+    // Exportar MD e imprimir
+    root.querySelector("#sheet-export-md")?.addEventListener("click", () => {
+      const md = exportCharacterMarkdown(ch, edition, ctx.state.hideSecrets);
+      downloadTextFile(`hoja-${slugFilename(ch.name)}.md`, md);
+      ctx.showToast("Hoja exportada a Markdown.", "success");
+    });
+
+    root.querySelector("#sheet-print")?.addEventListener("click", () => {
+      const md = exportCharacterMarkdown(ch, edition, ctx.state.hideSecrets);
+      const ok = printMarkdownPreview(ch.name, md);
+      if (!ok) ctx.showToast("El navegador bloqueó la ventana de impresión.", "error");
     });
 
     // Abrir referencia

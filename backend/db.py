@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import random
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -84,6 +85,9 @@ CREATE TABLE IF NOT EXISTS chronicles (
     synopsis TEXT NOT NULL DEFAULT '',
     tenets TEXT NOT NULL DEFAULT '',
     current_session INTEGER NOT NULL DEFAULT 1,
+    map_image_url TEXT NOT NULL DEFAULT '',
+    combat_round INTEGER NOT NULL DEFAULT 1,
+    combat_turn_index INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -98,6 +102,7 @@ CREATE TABLE IF NOT EXISTS characters (
     clan TEXT NOT NULL DEFAULT '',
     sect TEXT NOT NULL DEFAULT '',
     generation TEXT NOT NULL DEFAULT '',
+    portrait_url TEXT NOT NULL DEFAULT '',
     predator_type TEXT NOT NULL DEFAULT '',
     concept TEXT NOT NULL DEFAULT '',
     sire TEXT NOT NULL DEFAULT '',
@@ -230,12 +235,70 @@ CREATE TABLE IF NOT EXISTS dice_rolls (
     FOREIGN KEY (scene_id) REFERENCES scenes(id) ON DELETE SET NULL
 );
 
+CREATE TABLE IF NOT EXISTS sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chronicle_id INTEGER NOT NULL,
+    session_number INTEGER NOT NULL DEFAULT 1,
+    title TEXT NOT NULL,
+    play_date TEXT NOT NULL DEFAULT '',
+    in_game_date TEXT NOT NULL DEFAULT '',
+    recap TEXT NOT NULL DEFAULT '',
+    highlights TEXT NOT NULL DEFAULT '',
+    next_hooks TEXT NOT NULL DEFAULT '',
+    xp_awarded INTEGER NOT NULL DEFAULT 0,
+    xp_notes TEXT NOT NULL DEFAULT '',
+    is_secret INTEGER NOT NULL DEFAULT 0,
+    secret_notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS domains (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chronicle_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    domain_type TEXT NOT NULL DEFAULT 'Distrito / Dominio',
+    controller_id INTEGER,
+    controller_name TEXT NOT NULL DEFAULT '',
+    hunting_difficulty INTEGER NOT NULL DEFAULT 3,
+    masquerade_status TEXT NOT NULL DEFAULT 'Segura',
+    description TEXT NOT NULL DEFAULT '',
+    conflicts TEXT NOT NULL DEFAULT '',
+    map_image_url TEXT NOT NULL DEFAULT '',
+    is_secret INTEGER NOT NULL DEFAULT 0,
+    secret_notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE,
+    FOREIGN KEY (controller_id) REFERENCES characters(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS combat_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chronicle_id INTEGER NOT NULL,
+    character_id INTEGER,
+    name TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'npc',
+    initiative INTEGER NOT NULL DEFAULT 0,
+    celerity_actions INTEGER NOT NULL DEFAULT 0,
+    acted INTEGER NOT NULL DEFAULT 0,
+    notes TEXT NOT NULL DEFAULT '',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE,
+    FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE SET NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_characters_chronicle ON characters(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_scenes_chronicle ON scenes(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_keypoints_chronicle ON key_points(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_clocks_chronicle ON clocks(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_relationships_chronicle ON relationships(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_rolls_chronicle ON dice_rolls(chronicle_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_chronicle ON sessions(chronicle_id);
+CREATE INDEX IF NOT EXISTS idx_domains_chronicle ON domains(chronicle_id);
+CREATE INDEX IF NOT EXISTS idx_combat_chronicle ON combat_entries(chronicle_id);
 """
 
 
@@ -290,59 +353,133 @@ def serialize_roll(row: sqlite3.Row) -> dict[str, Any]:
     return data
 
 
+def serialize_session(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    data["is_secret"] = bool(data["is_secret"])
+    return data
+
+
+def serialize_domain(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    data["is_secret"] = bool(data["is_secret"])
+    return data
+
+
+def serialize_combat_entry(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    data["acted"] = bool(data["acted"])
+    return data
+
+
 # ---------------------------------------------------------------------------
 # Inicialización y semilla inicial
 # ---------------------------------------------------------------------------
 
 
+def backup_db_if_needed(db_path: Path | str, max_backups: int = 5) -> Path | None:
+    """Crea una copia de seguridad rotativa usando sqlite3.backup() si la BD existe."""
+    path = Path(db_path)
+    if not path.exists() or path.stat().st_size == 0:
+        return None
+    backup_dir = path.parent / "backups"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
+    dest = backup_dir / f"{path.stem}_{ts}.db"
+
+    src_conn = sqlite3.connect(str(path), timeout=15.0)
+    dst_conn = sqlite3.connect(str(dest), timeout=15.0)
+    try:
+        src_conn.backup(dst_conn)
+    finally:
+        dst_conn.close()
+        src_conn.close()
+
+    existing = sorted(backup_dir.glob(f"{path.stem}_*.db"), key=lambda p: p.name)
+    while len(existing) > max(1, max_backups):
+        old = existing.pop(0)
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    return dest
+
+
+def _table_columns(conn: sqlite3.Connection, table_name: str) -> set[str]:
+    rows = conn.execute(f"PRAGMA table_info({table_name})").fetchall()
+    return {r[1] for r in rows}
+
+
 def _migrate_db(conn: sqlite3.Connection) -> None:
-    """Migra bases existentes para admitir la edición VDA20 en chronicles."""
+    """Migra bases existentes para admitir VDA20, nuevas columnas y tablas."""
     row = conn.execute(
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'chronicles'"
     ).fetchone()
-    if not row or not row[0]:
-        return
-    table_sql = row[0]
-    if "VDA20" in table_sql:
-        return
-
-    # PRAGMA foreign_keys debe cambiarse fuera de una transacción activa.
-    conn.commit()
-    conn.execute("PRAGMA foreign_keys = OFF;")
-    try:
-        conn.execute(
-            """
-            CREATE TABLE chronicles_new (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                title TEXT NOT NULL,
-                edition TEXT NOT NULL CHECK (edition IN ('V5', 'V20', 'VDA20')),
-                setting TEXT NOT NULL DEFAULT '',
-                synopsis TEXT NOT NULL DEFAULT '',
-                tenets TEXT NOT NULL DEFAULT '',
-                current_session INTEGER NOT NULL DEFAULT 1,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            )
-            """
-        )
-        conn.execute(
-            """
-            INSERT INTO chronicles_new (id, title, edition, setting, synopsis, tenets, current_session, created_at, updated_at)
-            SELECT id, title, edition, setting, synopsis, tenets, current_session, created_at, updated_at
-            FROM chronicles
-            """
-        )
-        conn.execute("DROP TABLE chronicles")
-        conn.execute("ALTER TABLE chronicles_new RENAME TO chronicles")
+    if row and row[0] and "VDA20" not in row[0]:
         conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.execute("PRAGMA foreign_keys = ON;")
+        conn.execute("PRAGMA foreign_keys = OFF;")
+        try:
+            conn.execute(
+                """
+                CREATE TABLE chronicles_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    edition TEXT NOT NULL CHECK (edition IN ('V5', 'V20', 'VDA20')),
+                    setting TEXT NOT NULL DEFAULT '',
+                    synopsis TEXT NOT NULL DEFAULT '',
+                    tenets TEXT NOT NULL DEFAULT '',
+                    current_session INTEGER NOT NULL DEFAULT 1,
+                    map_image_url TEXT NOT NULL DEFAULT '',
+                    combat_round INTEGER NOT NULL DEFAULT 1,
+                    combat_turn_index INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            old_cols = _table_columns(conn, "chronicles")
+            copy_cols = [
+                "id", "title", "edition", "setting", "synopsis", "tenets",
+                "current_session", "created_at", "updated_at",
+            ]
+            cols_sql = ", ".join(c for c in copy_cols if c in old_cols)
+            conn.execute(f"INSERT INTO chronicles_new ({cols_sql}) SELECT {cols_sql} FROM chronicles")
+            conn.execute("DROP TABLE chronicles")
+            conn.execute("ALTER TABLE chronicles_new RENAME TO chronicles")
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON;")
+
+    # Columnas adicionales idempotentes en chronicles
+    ch_cols = _table_columns(conn, "chronicles")
+    if "map_image_url" not in ch_cols:
+        conn.execute("ALTER TABLE chronicles ADD COLUMN map_image_url TEXT NOT NULL DEFAULT ''")
+    if "combat_round" not in ch_cols:
+        conn.execute("ALTER TABLE chronicles ADD COLUMN combat_round INTEGER NOT NULL DEFAULT 1")
+    if "combat_turn_index" not in ch_cols:
+        conn.execute("ALTER TABLE chronicles ADD COLUMN combat_turn_index INTEGER NOT NULL DEFAULT 0")
+
+    # Columna adicional idempotente en characters
+    char_cols = _table_columns(conn, "characters")
+    if char_cols and "portrait_url" not in char_cols:
+        conn.execute("ALTER TABLE characters ADD COLUMN portrait_url TEXT NOT NULL DEFAULT ''")
+
+    conn.commit()
 
 
-def init_db(db_path: Path | str = DEFAULT_DB_PATH, seed_demo: bool = True) -> None:
+def init_db(
+    db_path: Path | str = DEFAULT_DB_PATH,
+    seed_demo: bool = True,
+    create_backup: bool = True,
+) -> None:
+    if create_backup:
+        try:
+            backup_db_if_needed(db_path, max_backups=5)
+        except Exception:
+            # No bloquear el arranque si falla el backup puntual
+            pass
     with get_connection(db_path) as conn:
         conn.executescript(SCHEMA_SQL)
         conn.commit()
@@ -1067,6 +1204,74 @@ def _seed_demo_chronicle(conn: sqlite3.Connection) -> None:
         ),
     )
 
+    # Sesión 1 de ejemplo
+    conn.execute(
+        """
+        INSERT INTO sessions (
+            chronicle_id, session_number, title, play_date, in_game_date,
+            recap, highlights, next_hooks, xp_awarded, xp_notes,
+            is_secret, secret_notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            cid,
+            1,
+            "Cenizas en la Galería",
+            "2026-12-20",
+            "Noche del 14 de noviembre",
+            "La coterie llegó a la Galería Velázquez tras una alerta silenciosa. Recuperaron el disco dañado y el sello roto del Sheriff antes de escapar por el alcantarillado.",
+            "Valeria encubrió la matrícula de su moto gracias a Clara (Prestación Menor). Mateo identificó sangre de Nosferatu en el sello.",
+            "El Elíseo del Palace convoca audiencia en 48 horas; alguien filtró el vídeo en la red oscura.",
+            2,
+            "2 PX base por asistencia y contención inicial.",
+            0,
+            "El Códice de San Isidro fue movido antes de la redada.",
+            now,
+            now,
+        ),
+    )
+
+    # Dominios de ejemplo
+    domains_seed = [
+        (
+            "Barrio de Salamanca",
+            "Distrito / Dominio",
+            beatriz,
+            "Doña Beatriz de Montalbán",
+            3,
+            "Bajo presión",
+            "Galerías de arte, hoteles de lujo y embajadas. Terreno principal de la Camarilla.",
+            "Brecha en la Galería Velázquez y vigilancia de drones térmicos.",
+            "",
+            0,
+            "La Senescal busca un chivo expiatorio.",
+        ),
+        (
+            "Parque del Retiro",
+            "Coto de Caza",
+            marcos,
+            "Sheriff Marcos Serrano",
+            2,
+            "Inestable",
+            "Jardines históricos y túneles antiguos bajo el Palacio de Cristal.",
+            "Paradero desconocido del Sheriff y posible emboscada de Operación Lucero.",
+            "",
+            0,
+            "Refugio improvisado del Sheriff bajo el sótano del estanque.",
+        ),
+    ]
+    for dom in domains_seed:
+        conn.execute(
+            """
+            INSERT INTO domains (
+                chronicle_id, name, domain_type, controller_id, controller_name,
+                hunting_difficulty, masquerade_status, description, conflicts,
+                map_image_url, is_secret, secret_notes, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (cid, *dom, now, now),
+        )
+
 
 # ---------------------------------------------------------------------------
 # Crónicas
@@ -1109,8 +1314,8 @@ def create_chronicle(db_path: Path | str, payload: dict[str, Any]) -> dict[str, 
     with get_connection(db_path) as conn:
         cur = conn.execute(
             """
-            INSERT INTO chronicles (title, edition, setting, synopsis, tenets, current_session, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO chronicles (title, edition, setting, synopsis, tenets, current_session, map_image_url, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 title,
@@ -1119,6 +1324,7 @@ def create_chronicle(db_path: Path | str, payload: dict[str, Any]) -> dict[str, 
                 str(payload.get("synopsis", "")).strip(),
                 str(payload.get("tenets", "")).strip(),
                 max(1, _to_int(payload.get("current_session"), 1)),
+                str(payload.get("map_image_url", "")).strip(),
                 now,
                 now,
             ),
@@ -1144,7 +1350,7 @@ def update_chronicle(db_path: Path | str, chronicle_id: int, payload: dict[str, 
             """
             UPDATE chronicles
             SET title = ?, edition = ?, setting = ?, synopsis = ?, tenets = ?,
-                current_session = ?, updated_at = ?
+                current_session = ?, map_image_url = ?, updated_at = ?
             WHERE id = ?
             """,
             (
@@ -1154,6 +1360,7 @@ def update_chronicle(db_path: Path | str, chronicle_id: int, payload: dict[str, 
                 str(payload.get("synopsis", existing["synopsis"])).strip(),
                 str(payload.get("tenets", existing["tenets"])).strip(),
                 max(1, _to_int(payload.get("current_session"), existing["current_session"])),
+                str(payload.get("map_image_url", existing["map_image_url"])).strip(),
                 now,
                 chronicle_id,
             ),
@@ -1221,6 +1428,27 @@ def get_overview(db_path: Path | str, chronicle_id: int) -> dict[str, Any] | Non
                 (chronicle_id,),
             ).fetchall()
         ]
+        sessions = [
+            serialize_session(r)
+            for r in conn.execute(
+                "SELECT * FROM sessions WHERE chronicle_id = ? ORDER BY session_number DESC, id DESC",
+                (chronicle_id,),
+            ).fetchall()
+        ]
+        domains = [
+            serialize_domain(r)
+            for r in conn.execute(
+                "SELECT * FROM domains WHERE chronicle_id = ? ORDER BY name COLLATE NOCASE ASC",
+                (chronicle_id,),
+            ).fetchall()
+        ]
+        combat_entries = [
+            serialize_combat_entry(r)
+            for r in conn.execute(
+                "SELECT * FROM combat_entries WHERE chronicle_id = ? ORDER BY initiative DESC, sort_order ASC, id ASC",
+                (chronicle_id,),
+            ).fetchall()
+        ]
         return {
             "chronicle": serialize_chronicle(ch),
             "characters": characters,
@@ -1229,7 +1457,62 @@ def get_overview(db_path: Path | str, chronicle_id: int) -> dict[str, Any] | Non
             "clocks": clocks,
             "relationships": relationships,
             "rolls": rolls,
+            "sessions": sessions,
+            "domains": domains,
+            "combat_entries": combat_entries,
         }
+
+
+def get_public_table_view(db_path: Path | str, chronicle_id: int) -> dict[str, Any] | None:
+    """Devuelve datos públicos filtrados para la vista de jugadores (/mesa), sin secretos."""
+    overview = get_overview(db_path, chronicle_id)
+    if not overview:
+        return None
+
+    def _strip_secret(item: dict[str, Any]) -> dict[str, Any]:
+        clean = dict(item)
+        clean.pop("secret_notes", None)
+        clean.pop("is_secret", None)
+        return clean
+
+    visible_chars = [_strip_secret(c) for c in overview["characters"] if not c.get("is_secret")]
+    visible_char_ids = {c["id"] for c in visible_chars}
+
+    visible_scenes = []
+    for s in overview["scenes"]:
+        if s.get("is_secret"):
+            continue
+        sc = _strip_secret(s)
+        sc["character_ids"] = [cid for cid in sc.get("character_ids", []) if cid in visible_char_ids]
+        visible_scenes.append(sc)
+
+    visible_kps = []
+    for k in overview["key_points"]:
+        if k.get("is_secret") or k.get("visibility") == "Oculto":
+            continue
+        kp = _strip_secret(k)
+        kp["character_ids"] = [cid for cid in kp.get("character_ids", []) if cid in visible_char_ids]
+        visible_kps.append(kp)
+
+    visible_clocks = [_strip_secret(clk) for clk in overview["clocks"] if not clk.get("is_secret")]
+    visible_rels = [
+        _strip_secret(r)
+        for r in overview["relationships"]
+        if not r.get("is_secret") and r["source_id"] in visible_char_ids and r["target_id"] in visible_char_ids
+    ]
+    visible_rolls = [_strip_secret(rl) for rl in overview["rolls"] if not rl.get("is_secret")][:20]
+    visible_domains = [_strip_secret(d) for d in overview["domains"] if not d.get("is_secret")]
+
+    return {
+        "chronicle": overview["chronicle"],
+        "characters": visible_chars,
+        "scenes": visible_scenes,
+        "key_points": visible_kps,
+        "clocks": visible_clocks,
+        "relationships": visible_rels,
+        "rolls": visible_rolls,
+        "domains": visible_domains,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1271,9 +1554,9 @@ def create_character(db_path: Path | str, chronicle_id: int, payload: dict[str, 
                 blood_potency, blood_pool, blood_pool_max, humanity, stains,
                 disciplines_json, traits_json, ambition_desire, touchstones,
                 quick_pool, general_difficulty, motivations, notes, secret_notes,
-                graph_x, graph_y, created_at, updated_at
+                portrait_url, graph_x, graph_y, created_at, updated_at
             ) VALUES (
-                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
             )
             """,
             (
@@ -1314,6 +1597,7 @@ def create_character(db_path: Path | str, chronicle_id: int, payload: dict[str, 
                 str(payload.get("motivations", "")).strip(),
                 str(payload.get("notes", "")).strip(),
                 str(payload.get("secret_notes", "")).strip(),
+                str(payload.get("portrait_url", "")).strip(),
                 _to_float(payload.get("graph_x"), gx),
                 _to_float(payload.get("graph_y"), gy),
                 now,
@@ -1349,7 +1633,7 @@ def update_character(db_path: Path | str, character_id: int, payload: dict[str, 
                 hunger = ?, blood_potency = ?, blood_pool = ?, blood_pool_max = ?,
                 humanity = ?, stains = ?, disciplines_json = ?, traits_json = ?,
                 ambition_desire = ?, touchstones = ?, quick_pool = ?, general_difficulty = ?,
-                motivations = ?, notes = ?, secret_notes = ?,
+                motivations = ?, notes = ?, secret_notes = ?, portrait_url = ?,
                 graph_x = ?, graph_y = ?, updated_at = ?
             WHERE id = ?
             """,
@@ -1390,6 +1674,7 @@ def update_character(db_path: Path | str, character_id: int, payload: dict[str, 
                 str(payload.get("motivations", existing["motivations"])).strip(),
                 str(payload.get("notes", existing["notes"])).strip(),
                 str(payload.get("secret_notes", existing["secret_notes"])).strip(),
+                str(payload.get("portrait_url", existing["portrait_url"])).strip(),
                 _to_float(payload.get("graph_x"), existing["graph_x"]),
                 _to_float(payload.get("graph_y"), existing["graph_y"]),
                 now,
@@ -2078,8 +2363,8 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
     with get_connection(db_path) as conn:
         cur = conn.execute(
             """
-            INSERT INTO chronicles (title, edition, setting, synopsis, tenets, current_session, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO chronicles (title, edition, setting, synopsis, tenets, current_session, map_image_url, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 title,
@@ -2088,6 +2373,7 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
                 str(ch_data.get("synopsis", "")).strip(),
                 str(ch_data.get("tenets", "")).strip(),
                 max(1, _to_int(ch_data.get("current_session"), 1)),
+                str(ch_data.get("map_image_url", "")).strip(),
                 now,
                 now,
             ),
@@ -2107,9 +2393,9 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
                     blood_potency, blood_pool, blood_pool_max, humanity, stains,
                     disciplines_json, traits_json, ambition_desire, touchstones,
                     quick_pool, general_difficulty, motivations, notes, secret_notes,
-                    graph_x, graph_y, created_at, updated_at
+                    portrait_url, graph_x, graph_y, created_at, updated_at
                 ) VALUES (
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                 )
                 """,
                 (
@@ -2150,6 +2436,7 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
                     str(ch.get("motivations", "")),
                     str(ch.get("notes", "")),
                     str(ch.get("secret_notes", "")),
+                    str(ch.get("portrait_url", "")),
                     _to_float(ch.get("graph_x"), 0.0),
                     _to_float(ch.get("graph_y"), 0.0),
                     now,
@@ -2303,6 +2590,437 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
                 ),
             )
 
+        for sess in bundle.get("sessions", []):
+            conn.execute(
+                """
+                INSERT INTO sessions (
+                    chronicle_id, session_number, title, play_date, in_game_date,
+                    recap, highlights, next_hooks, xp_awarded, xp_notes,
+                    is_secret, secret_notes, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    new_cid,
+                    max(1, _to_int(sess.get("session_number"), 1)),
+                    str(sess.get("title", "Sesión")).strip() or "Sesión",
+                    str(sess.get("play_date", "")),
+                    str(sess.get("in_game_date", "")),
+                    str(sess.get("recap", "")),
+                    str(sess.get("highlights", "")),
+                    str(sess.get("next_hooks", "")),
+                    max(0, _to_int(sess.get("xp_awarded"), 0)),
+                    str(sess.get("xp_notes", "")),
+                    _to_bool(sess.get("is_secret", False)),
+                    str(sess.get("secret_notes", "")),
+                    now,
+                    now,
+                ),
+            )
+
+        for dom in bundle.get("domains", []):
+            old_ctrl = dom.get("controller_id")
+            conn.execute(
+                """
+                INSERT INTO domains (
+                    chronicle_id, name, domain_type, controller_id, controller_name,
+                    hunting_difficulty, masquerade_status, description, conflicts,
+                    map_image_url, is_secret, secret_notes, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    new_cid,
+                    str(dom.get("name", "Dominio")).strip() or "Dominio",
+                    str(dom.get("domain_type", "Distrito / Dominio")),
+                    char_map.get(int(old_ctrl)) if old_ctrl is not None else None,
+                    str(dom.get("controller_name", "")),
+                    max(1, min(10, _to_int(dom.get("hunting_difficulty"), 3))),
+                    str(dom.get("masquerade_status", "Segura")),
+                    str(dom.get("description", "")),
+                    str(dom.get("conflicts", "")),
+                    str(dom.get("map_image_url", "")),
+                    _to_bool(dom.get("is_secret", False)),
+                    str(dom.get("secret_notes", "")),
+                    now,
+                    now,
+                ),
+            )
+
         row = conn.execute("SELECT * FROM chronicles WHERE id = ?", (new_cid,)).fetchone()
         conn.commit()
         return serialize_chronicle(row)
+
+
+# ---------------------------------------------------------------------------
+# Diario de Sesiones y PX
+# ---------------------------------------------------------------------------
+
+
+def create_session(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    title = str(payload.get("title", "")).strip()
+    if not title:
+        raise ValueError("El título de la sesión es obligatorio.")
+    now = _now_iso()
+    with get_connection(db_path) as conn:
+        if not conn.execute("SELECT 1 FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone():
+            raise LookupError("Crónica no encontrada.")
+        cur = conn.execute(
+            """
+            INSERT INTO sessions (
+                chronicle_id, session_number, title, play_date, in_game_date,
+                recap, highlights, next_hooks, xp_awarded, xp_notes,
+                is_secret, secret_notes, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                chronicle_id,
+                max(1, _to_int(payload.get("session_number"), 1)),
+                title,
+                str(payload.get("play_date", "")).strip(),
+                str(payload.get("in_game_date", "")).strip(),
+                str(payload.get("recap", "")).strip(),
+                str(payload.get("highlights", "")).strip(),
+                str(payload.get("next_hooks", "")).strip(),
+                max(0, min(100, _to_int(payload.get("xp_awarded"), 0))),
+                str(payload.get("xp_notes", "")).strip(),
+                _to_bool(payload.get("is_secret", False)),
+                str(payload.get("secret_notes", "")).strip(),
+                now,
+                now,
+            ),
+        )
+        _touch_chronicle(conn, chronicle_id)
+        row = conn.execute("SELECT * FROM sessions WHERE id = ?", (cur.lastrowid,)).fetchone()
+        conn.commit()
+        return serialize_session(row)
+
+
+def update_session(db_path: Path | str, session_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
+        if not existing:
+            return None
+        title = str(payload.get("title", existing["title"])).strip()
+        if not title:
+            raise ValueError("El título de la sesión es obligatorio.")
+        now = _now_iso()
+        conn.execute(
+            """
+            UPDATE sessions
+            SET session_number = ?, title = ?, play_date = ?, in_game_date = ?,
+                recap = ?, highlights = ?, next_hooks = ?, xp_awarded = ?,
+                xp_notes = ?, is_secret = ?, secret_notes = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                max(1, _to_int(payload.get("session_number"), existing["session_number"])),
+                title,
+                str(payload.get("play_date", existing["play_date"])).strip(),
+                str(payload.get("in_game_date", existing["in_game_date"])).strip(),
+                str(payload.get("recap", existing["recap"])).strip(),
+                str(payload.get("highlights", existing["highlights"])).strip(),
+                str(payload.get("next_hooks", existing["next_hooks"])).strip(),
+                max(0, min(100, _to_int(payload.get("xp_awarded"), existing["xp_awarded"]))),
+                str(payload.get("xp_notes", existing["xp_notes"])).strip(),
+                _to_bool(payload["is_secret"]) if "is_secret" in payload else existing["is_secret"],
+                str(payload.get("secret_notes", existing["secret_notes"])).strip(),
+                now,
+                session_id,
+            ),
+        )
+        _touch_chronicle(conn, existing["chronicle_id"])
+        row = conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
+        conn.commit()
+        return serialize_session(row)
+
+
+def delete_session(db_path: Path | str, session_id: int) -> bool:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT chronicle_id FROM sessions WHERE id = ?", (session_id,)).fetchone()
+        if not row:
+            return False
+        conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+        _touch_chronicle(conn, row["chronicle_id"])
+        conn.commit()
+        return True
+
+
+# ---------------------------------------------------------------------------
+# Dominios / Feudos / Rebaños
+# ---------------------------------------------------------------------------
+
+
+def create_domain(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    name = str(payload.get("name", "")).strip()
+    if not name:
+        raise ValueError("El nombre del dominio o feudo es obligatorio.")
+    controller_id = _to_int(payload.get("controller_id"), 0) or None
+    now = _now_iso()
+    with get_connection(db_path) as conn:
+        if not conn.execute("SELECT 1 FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone():
+            raise LookupError("Crónica no encontrada.")
+        ctrl_name = str(payload.get("controller_name", "")).strip()
+        if controller_id and not ctrl_name:
+            crow = conn.execute("SELECT name FROM characters WHERE id = ?", (controller_id,)).fetchone()
+            if crow:
+                ctrl_name = crow["name"]
+        cur = conn.execute(
+            """
+            INSERT INTO domains (
+                chronicle_id, name, domain_type, controller_id, controller_name,
+                hunting_difficulty, masquerade_status, description, conflicts,
+                map_image_url, is_secret, secret_notes, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                chronicle_id,
+                name,
+                str(payload.get("domain_type", "Distrito / Dominio")).strip(),
+                controller_id,
+                ctrl_name,
+                max(1, min(10, _to_int(payload.get("hunting_difficulty"), 3))),
+                str(payload.get("masquerade_status", "Segura")).strip(),
+                str(payload.get("description", "")).strip(),
+                str(payload.get("conflicts", "")).strip(),
+                str(payload.get("map_image_url", "")).strip(),
+                _to_bool(payload.get("is_secret", False)),
+                str(payload.get("secret_notes", "")).strip(),
+                now,
+                now,
+            ),
+        )
+        _touch_chronicle(conn, chronicle_id)
+        row = conn.execute("SELECT * FROM domains WHERE id = ?", (cur.lastrowid,)).fetchone()
+        conn.commit()
+        return serialize_domain(row)
+
+
+def update_domain(db_path: Path | str, domain_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT * FROM domains WHERE id = ?", (domain_id,)).fetchone()
+        if not existing:
+            return None
+        name = str(payload.get("name", existing["name"])).strip()
+        if not name:
+            raise ValueError("El nombre del dominio o feudo es obligatorio.")
+        if "controller_id" in payload:
+            controller_id = _to_int(payload.get("controller_id"), 0) or None
+        else:
+            controller_id = existing["controller_id"]
+        ctrl_name = str(payload.get("controller_name", existing["controller_name"])).strip()
+        if controller_id and ("controller_id" in payload) and not payload.get("controller_name"):
+            crow = conn.execute("SELECT name FROM characters WHERE id = ?", (controller_id,)).fetchone()
+            ctrl_name = crow["name"] if crow else ""
+        now = _now_iso()
+        conn.execute(
+            """
+            UPDATE domains
+            SET name = ?, domain_type = ?, controller_id = ?, controller_name = ?,
+                hunting_difficulty = ?, masquerade_status = ?, description = ?,
+                conflicts = ?, map_image_url = ?, is_secret = ?, secret_notes = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                name,
+                str(payload.get("domain_type", existing["domain_type"])).strip(),
+                controller_id,
+                ctrl_name,
+                max(1, min(10, _to_int(payload.get("hunting_difficulty"), existing["hunting_difficulty"]))),
+                str(payload.get("masquerade_status", existing["masquerade_status"])).strip(),
+                str(payload.get("description", existing["description"])).strip(),
+                str(payload.get("conflicts", existing["conflicts"])).strip(),
+                str(payload.get("map_image_url", existing["map_image_url"])).strip(),
+                _to_bool(payload["is_secret"]) if "is_secret" in payload else existing["is_secret"],
+                str(payload.get("secret_notes", existing["secret_notes"])).strip(),
+                now,
+                domain_id,
+            ),
+        )
+        _touch_chronicle(conn, existing["chronicle_id"])
+        row = conn.execute("SELECT * FROM domains WHERE id = ?", (domain_id,)).fetchone()
+        conn.commit()
+        return serialize_domain(row)
+
+
+def delete_domain(db_path: Path | str, domain_id: int) -> bool:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT chronicle_id FROM domains WHERE id = ?", (domain_id,)).fetchone()
+        if not row:
+            return False
+        conn.execute("DELETE FROM domains WHERE id = ?", (domain_id,))
+        _touch_chronicle(conn, row["chronicle_id"])
+        conn.commit()
+        return True
+
+
+# ---------------------------------------------------------------------------
+# Gestor de Combate e Iniciativa
+# ---------------------------------------------------------------------------
+
+
+def create_combat_entry(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    character_id = _to_int(payload.get("character_id"), 0) or None
+    now = _now_iso()
+    with get_connection(db_path) as conn:
+        if not conn.execute("SELECT 1 FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone():
+            raise LookupError("Crónica no encontrada.")
+        name = str(payload.get("name", "")).strip()
+        role = str(payload.get("role", "npc")).strip() or "npc"
+        celerity = max(0, min(10, _to_int(payload.get("celerity_actions"), 0)))
+        if character_id:
+            crow = conn.execute("SELECT name, role, disciplines_json FROM characters WHERE id = ?", (character_id,)).fetchone()
+            if crow:
+                if not name:
+                    name = crow["name"]
+                role = crow["role"]
+                if "celerity_actions" not in payload:
+                    discs = _parse_json(crow["disciplines_json"], [])
+                    for d in discs:
+                        if str(d.get("name", "")).strip().lower().startswith("celeridad"):
+                            celerity = int(d.get("level") or 0)
+                            break
+        if not name:
+            raise ValueError("El nombre del combatiente es obligatorio.")
+        cur = conn.execute(
+            """
+            INSERT INTO combat_entries (
+                chronicle_id, character_id, name, role, initiative, celerity_actions,
+                acted, notes, sort_order, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                chronicle_id,
+                character_id,
+                name,
+                role,
+                _to_int(payload.get("initiative"), 0),
+                celerity,
+                _to_bool(payload.get("acted", False)),
+                str(payload.get("notes", "")).strip(),
+                _to_int(payload.get("sort_order"), 0),
+                now,
+            ),
+        )
+        row = conn.execute("SELECT * FROM combat_entries WHERE id = ?", (cur.lastrowid,)).fetchone()
+        conn.commit()
+        return serialize_combat_entry(row)
+
+
+def update_combat_entry(db_path: Path | str, entry_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT * FROM combat_entries WHERE id = ?", (entry_id,)).fetchone()
+        if not existing:
+            return None
+        name = str(payload.get("name", existing["name"])).strip() or existing["name"]
+        conn.execute(
+            """
+            UPDATE combat_entries
+            SET name = ?, role = ?, initiative = ?, celerity_actions = ?,
+                acted = ?, notes = ?, sort_order = ?
+            WHERE id = ?
+            """,
+            (
+                name,
+                str(payload.get("role", existing["role"])).strip(),
+                _to_int(payload.get("initiative"), existing["initiative"]),
+                max(0, min(10, _to_int(payload.get("celerity_actions"), existing["celerity_actions"]))),
+                _to_bool(payload["acted"]) if "acted" in payload else existing["acted"],
+                str(payload.get("notes", existing["notes"])).strip(),
+                _to_int(payload.get("sort_order"), existing["sort_order"]),
+                entry_id,
+            ),
+        )
+        row = conn.execute("SELECT * FROM combat_entries WHERE id = ?", (entry_id,)).fetchone()
+        conn.commit()
+        return serialize_combat_entry(row)
+
+
+def delete_combat_entry(db_path: Path | str, entry_id: int) -> bool:
+    with get_connection(db_path) as conn:
+        cur = conn.execute("DELETE FROM combat_entries WHERE id = ?", (entry_id,))
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def clear_combat(db_path: Path | str, chronicle_id: int) -> None:
+    with get_connection(db_path) as conn:
+        conn.execute("DELETE FROM combat_entries WHERE chronicle_id = ?", (chronicle_id,))
+        conn.execute(
+            "UPDATE chronicles SET combat_round = 1, combat_turn_index = 0, updated_at = ? WHERE id = ?",
+            (_now_iso(), chronicle_id),
+        )
+        conn.commit()
+
+
+def update_combat_state(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT * FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone()
+        if not existing:
+            return None
+        new_round = max(1, _to_int(payload.get("combat_round"), existing["combat_round"]))
+        new_turn = max(0, _to_int(payload.get("combat_turn_index"), existing["combat_turn_index"]))
+        if payload.get("reset_acted"):
+            conn.execute("UPDATE combat_entries SET acted = 0 WHERE chronicle_id = ?", (chronicle_id,))
+        conn.execute(
+            "UPDATE chronicles SET combat_round = ?, combat_turn_index = ?, updated_at = ? WHERE id = ?",
+            (new_round, new_turn, _now_iso(), chronicle_id),
+        )
+        row = conn.execute("SELECT * FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone()
+        conn.commit()
+        return serialize_chronicle(row)
+
+
+def _calc_wound_penalty(char_row: sqlite3.Row, edition: str) -> int:
+    if edition == "V5":
+        return 0
+    occ = int(char_row["health_aggravated"] or 0) + int(char_row["health_superficial"] or 0) + int(char_row["health_bashing"] or 0)
+    if occ <= 1:
+        return 0
+    if occ <= 3:
+        return -1
+    if occ <= 5:
+        return -2
+    return -5
+
+
+def roll_all_combat_initiatives(
+    db_path: Path | str,
+    chronicle_id: int,
+    apply_wounds: bool = True,
+) -> list[dict[str, Any]]:
+    rng = random.SystemRandom()
+    with get_connection(db_path) as conn:
+        ch = conn.execute("SELECT edition FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone()
+        if not ch:
+            raise LookupError("Crónica no encontrada.")
+        edition = ch["edition"]
+        entries = conn.execute(
+            "SELECT * FROM combat_entries WHERE chronicle_id = ?",
+            (chronicle_id,),
+        ).fetchall()
+        for ent in entries:
+            bonus = 0
+            if ent["character_id"]:
+                crow = conn.execute("SELECT * FROM characters WHERE id = ?", (ent["character_id"],)).fetchone()
+                if crow:
+                    traits = _parse_json(crow["traits_json"], {})
+                    attrs = traits.get("attributes", traits) if isinstance(traits, dict) else {}
+                    dex = _to_int(attrs.get("Destreza"), 2)
+                    wits = _to_int(attrs.get("Astucia"), 2)
+                    bonus = dex + wits
+                    if apply_wounds:
+                        bonus += _calc_wound_penalty(crow, edition)
+            total = rng.randint(1, 10) + bonus
+            conn.execute(
+                "UPDATE combat_entries SET initiative = ?, acted = 0 WHERE id = ?",
+                (total, ent["id"]),
+            )
+        conn.execute(
+            "UPDATE chronicles SET combat_round = 1, combat_turn_index = 0, updated_at = ? WHERE id = ?",
+            (_now_iso(), chronicle_id),
+        )
+        rows = conn.execute(
+            "SELECT * FROM combat_entries WHERE chronicle_id = ? ORDER BY initiative DESC, sort_order ASC, id ASC",
+            (chronicle_id,),
+        ).fetchall()
+        conn.commit()
+        return [serialize_combat_entry(r) for r in rows]

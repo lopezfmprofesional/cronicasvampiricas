@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import mimetypes
 import re
+import secrets
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -125,6 +127,55 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _uploads_dir(self) -> Path:
+        up = self.db_path.resolve().parent / "uploads"
+        up.mkdir(parents=True, exist_ok=True)
+        return up
+
+    def _serve_upload(self, filename: str) -> None:
+        clean = unquote(filename).strip()
+        if not clean or "/" in clean or "\\" in clean or ".." in clean:
+            self._send_error_json("Nombre de archivo inválido.", HTTPStatus.FORBIDDEN)
+            return
+        base = self._uploads_dir().resolve()
+        candidate = (base / clean).resolve()
+        try:
+            candidate.relative_to(base)
+        except ValueError:
+            self._send_error_json("Ruta no permitida.", HTTPStatus.FORBIDDEN)
+            return
+        if not candidate.exists() or not candidate.is_file():
+            self._send_error_json("Imagen no encontrada.", HTTPStatus.NOT_FOUND)
+            return
+        suffix = candidate.suffix.lower()
+        content_type = EXPLICIT_MIME_TYPES.get(suffix, "application/octet-stream")
+        data = candidate.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "max-age=3600")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _handle_upload_image(self, body: dict[str, Any]) -> dict[str, str]:
+        data_url = str(body.get("data_url", "")).strip()
+        m = re.fullmatch(r"data:image/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=\s]+)", data_url)
+        if not m:
+            raise ValueError("Solo se permiten imágenes PNG, JPG, WEBP o GIF válidas.")
+        ext = m.group(1).lower()
+        if ext == "jpeg":
+            ext = "jpg"
+        try:
+            raw = base64.b64decode(m.group(2), validate=True)
+        except Exception as exc:
+            raise ValueError("No se pudo decodificar la imagen en base64.") from exc
+        if len(raw) == 0 or len(raw) > 4 * 1024 * 1024:
+            raise ValueError("La imagen debe pesar entre 1 byte y 4 MB.")
+        fname = f"img_{secrets.token_hex(10)}.{ext}"
+        target = self._uploads_dir() / fname
+        target.write_bytes(raw)
+        return {"url": f"/uploads/{fname}"}
+
     # ------------------------------------------------------------------
     # Enrutador HTTP
     # ------------------------------------------------------------------
@@ -133,6 +184,12 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         if not path.startswith("/api/"):
+            if path == "/mesa" or path == "/mesa/":
+                self._serve_static("/mesa.html")
+                return
+            if path.startswith("/uploads/"):
+                self._serve_upload(path[len("/uploads/"):])
+                return
             self._serve_static(path)
             return
 
@@ -143,6 +200,23 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/chronicles":
                 self._send_json({"chronicles": db.list_chronicles(self.db_path)})
+                return
+
+            if path == "/api/public/chronicles":
+                chs = [
+                    {"id": c["id"], "title": c["title"], "edition": c["edition"], "setting": c["setting"]}
+                    for c in db.list_chronicles(self.db_path)
+                ]
+                self._send_json({"chronicles": chs})
+                return
+
+            m = re.fullmatch(r"/api/public/chronicles/(\d+)/table", path)
+            if m:
+                pub = db.get_public_table_view(self.db_path, int(m.group(1)))
+                if not pub:
+                    self._send_error_json("Crónica no encontrada.", HTTPStatus.NOT_FOUND)
+                    return
+                self._send_json(pub)
                 return
 
             m = re.fullmatch(r"/api/chronicles/(\d+)", path)
@@ -207,6 +281,11 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(created, HTTPStatus.CREATED)
                 return
 
+            if path == "/api/uploads":
+                result = self._handle_upload_image(body)
+                self._send_json(result, HTTPStatus.CREATED)
+                return
+
             m = re.fullmatch(r"/api/chronicles/(\d+)/characters", path)
             if m:
                 created = db.create_character(self.db_path, int(m.group(1)), body)
@@ -235,6 +314,34 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
             if m:
                 created = db.create_relationship(self.db_path, int(m.group(1)), body)
                 self._send_json(created, HTTPStatus.CREATED)
+                return
+
+            m = re.fullmatch(r"/api/chronicles/(\d+)/sessions", path)
+            if m:
+                created = db.create_session(self.db_path, int(m.group(1)), body)
+                self._send_json(created, HTTPStatus.CREATED)
+                return
+
+            m = re.fullmatch(r"/api/chronicles/(\d+)/domains", path)
+            if m:
+                created = db.create_domain(self.db_path, int(m.group(1)), body)
+                self._send_json(created, HTTPStatus.CREATED)
+                return
+
+            m = re.fullmatch(r"/api/chronicles/(\d+)/combat", path)
+            if m:
+                created = db.create_combat_entry(self.db_path, int(m.group(1)), body)
+                self._send_json(created, HTTPStatus.CREATED)
+                return
+
+            m = re.fullmatch(r"/api/chronicles/(\d+)/combat/roll-all", path)
+            if m:
+                entries = db.roll_all_combat_initiatives(
+                    self.db_path,
+                    int(m.group(1)),
+                    apply_wounds=bool(body.get("apply_wounds", True)),
+                )
+                self._send_json({"combat_entries": entries})
                 return
 
             m = re.fullmatch(r"/api/chronicles/(\d+)/rolls", path)
@@ -344,6 +451,9 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 (r"/api/keypoints/(\d+)", db.update_key_point, "Punto clave"),
                 (r"/api/clocks/(\d+)", db.update_clock, "Reloj"),
                 (r"/api/relationships/(\d+)", db.update_relationship, "Relación"),
+                (r"/api/sessions/(\d+)", db.update_session, "Sesión"),
+                (r"/api/domains/(\d+)", db.update_domain, "Dominio"),
+                (r"/api/combat/(\d+)", db.update_combat_entry, "Combatiente"),
             ]
             for pattern, fn, label in routes:
                 m = re.fullmatch(pattern, path)
@@ -399,6 +509,15 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(updated)
                 return
 
+            m = re.fullmatch(r"/api/chronicles/(\d+)/combat/state", path)
+            if m:
+                updated = db.update_combat_state(self.db_path, int(m.group(1)), body)
+                if not updated:
+                    self._send_error_json("Crónica no encontrada.", HTTPStatus.NOT_FOUND)
+                    return
+                self._send_json(updated)
+                return
+
             self._send_error_json("Endpoint no encontrado.", HTTPStatus.NOT_FOUND)
         except ValueError as exc:
             self._send_error_json(str(exc), HTTPStatus.BAD_REQUEST)
@@ -408,6 +527,12 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
     def do_DELETE(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
         try:
+            m = re.fullmatch(r"/api/chronicles/(\d+)/combat", path)
+            if m:
+                db.clear_combat(self.db_path, int(m.group(1)))
+                self._send_json({"cleared": True})
+                return
+
             routes = [
                 (r"/api/chronicles/(\d+)", db.delete_chronicle, "Crónica"),
                 (r"/api/characters/(\d+)", db.delete_character, "Personaje"),
@@ -416,6 +541,9 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 (r"/api/clocks/(\d+)", db.delete_clock, "Reloj"),
                 (r"/api/relationships/(\d+)", db.delete_relationship, "Relación"),
                 (r"/api/rolls/(\d+)", db.delete_roll, "Tirada"),
+                (r"/api/sessions/(\d+)", db.delete_session, "Sesión"),
+                (r"/api/domains/(\d+)", db.delete_domain, "Dominio"),
+                (r"/api/combat/(\d+)", db.delete_combat_entry, "Combatiente"),
             ]
             for pattern, fn, label in routes:
                 m = re.fullmatch(pattern, path)

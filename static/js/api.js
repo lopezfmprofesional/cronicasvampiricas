@@ -75,4 +75,31 @@ export const api = {
       body: { normal_indices: normalIndices },
     }),
   deleteRoll: (rollId) => request(`/api/rolls/${rollId}`, { method: "DELETE" }),
+
+  // Diario de sesiones
+  createSession: (cid, payload) => request(`/api/chronicles/${cid}/sessions`, { method: "POST", body: payload }),
+  updateSession: (id, payload) => request(`/api/sessions/${id}`, { method: "PUT", body: payload }),
+  deleteSession: (id) => request(`/api/sessions/${id}`, { method: "DELETE" }),
+
+  // Dominios / Feudos
+  createDomain: (cid, payload) => request(`/api/chronicles/${cid}/domains`, { method: "POST", body: payload }),
+  updateDomain: (id, payload) => request(`/api/domains/${id}`, { method: "PUT", body: payload }),
+  deleteDomain: (id) => request(`/api/domains/${id}`, { method: "DELETE" }),
+
+  // Combate e Iniciativa
+  createCombatEntry: (cid, payload) => request(`/api/chronicles/${cid}/combat`, { method: "POST", body: payload }),
+  updateCombatEntry: (id, payload) => request(`/api/combat/${id}`, { method: "PUT", body: payload }),
+  deleteCombatEntry: (id) => request(`/api/combat/${id}`, { method: "DELETE" }),
+  clearCombat: (cid) => request(`/api/chronicles/${cid}/combat`, { method: "DELETE" }),
+  patchCombatState: (cid, payload) => request(`/api/chronicles/${cid}/combat/state`, { method: "PATCH", body: payload }),
+  rollAllCombat: (cid, apply_wounds = true) =>
+    request(`/api/chronicles/${cid}/combat/roll-all`, { method: "POST", body: { apply_wounds } }),
+
+  // Subida de imágenes locales (retratos y mapas)
+  uploadImage: (filename, data_url) =>
+    request("/api/uploads", { method: "POST", body: { filename, data_url } }),
+
+  // Vista pública (/mesa)
+  getPublicChronicles: () => request("/api/public/chronicles"),
+  getPublicTable: (cid) => request(`/api/public/chronicles/${cid}/table`),
 };

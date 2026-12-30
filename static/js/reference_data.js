@@ -843,3 +843,59 @@ export const DISCIPLINES_SUMMARY = {
     },
   ],
 };
+
+// ---------------------------------------------------------------------------
+// Rituales esenciales (niveles 1–3) y Auras de Caminos (Edad Oscura / V20)
+// ---------------------------------------------------------------------------
+
+export const RITUALS_SUMMARY = {
+  V5: [
+    { level: 1, tradition: "Hechicería de Sangre", name: "Despertar con la Frescura del Anochecer", roll: "Inteligencia + Hechicería (Dif. 2)", attr: "Inteligencia", trait: "Hechicería de Sangre", effect: "Despierta de día si amenaza su refugio." },
+    { level: 1, tradition: "Hechicería de Sangre", name: "Sello de Paso", roll: "Inteligencia + Hechicería (Dif. 2)", attr: "Inteligencia", trait: "Hechicería de Sangre", effect: "Deja marca invisible que detecta al cruzarla." },
+    { level: 1, tradition: "Hechicería de Sangre", name: "Sangre del Sabio", roll: "Inteligencia + Hechicería (Dif. 2)", attr: "Inteligencia", trait: "Hechicería de Sangre", effect: "Sabor de vitae revela clan, generación y diablerie." },
+    { level: 2, tradition: "Hechicería de Sangre", name: "Llamar a la Luz del Alba", roll: "Inteligencia + Hechicería (Dif. 3)", attr: "Inteligencia", trait: "Hechicería de Sangre", effect: "Comunica un aviso o mensaje por sangre." },
+    { level: 2, tradition: "Hechicería de Sangre", name: "Protección contra Ghouls", roll: "Inteligencia + Hechicería (Dif. 3)", attr: "Inteligencia", trait: "Hechicería de Sangre", effect: "Daña a un ghoul que toque el sello." },
+    { level: 3, tradition: "Hechicería de Sangre", name: "Sanguijuela Deflectora", roll: "Inteligencia + Hechicería (Dif. 4)", attr: "Inteligencia", trait: "Hechicería de Sangre", effect: "Una estaca no atraviesa el corazón." },
+    { level: 1, tradition: "Ceremonia Olvido", name: "Regalo de Falsa Vida", roll: "Resolución + Olvido (Dif. 2)", attr: "Resolución", trait: "Olvido", effect: "Alza un cadáver sin mente para tareas básicas." },
+    { level: 2, tradition: "Ceremonia Olvido", name: "Llamar a los Muertos", roll: "Resolución + Olvido (Dif. 3)", attr: "Resolución", trait: "Olvido", effect: "Invoca un espectro ligado a un grillete." },
+  ],
+  V20: [
+    { level: 1, tradition: "Taumaturgia", name: "Comunicación con el Sire", roll: "Inteligencia + Ocultismo (Dif. 4)", attr: "Inteligencia", trait: "Ocultismo", effect: "Enlace telepático temporal con el Sire." },
+    { level: 1, tradition: "Taumaturgia", name: "Defensa del Refugio Sagrado", roll: "Inteligencia + Ocultismo (Dif. 4)", attr: "Inteligencia", trait: "Ocultismo", effect: "Bloquea la entrada de luz solar por una noche." },
+    { level: 1, tradition: "Taumaturgia", name: "Despertar con la Frescura del Anochecer", roll: "Inteligencia + Ocultismo (Dif. 4)", attr: "Inteligencia", trait: "Ocultismo", effect: "Despierta al instante ante peligro diurno." },
+    { level: 2, tradition: "Taumaturgia", name: "Principal Focus of Vitae Infusion", roll: "Inteligencia + Ocultismo (Dif. 5)", attr: "Inteligencia", trait: "Ocultismo", effect: "Almacena 1 punto de sangre en un objeto." },
+    { level: 2, tradition: "Taumaturgia", name: "Protección contra Ghouls", roll: "Inteligencia + Ocultismo (Dif. 5)", attr: "Inteligencia", trait: "Ocultismo", effect: "Hiere al ghoul que toque el objeto protegido." },
+    { level: 3, tradition: "Taumaturgia", name: "Anillo del Engaño", roll: "Inteligencia + Ocultismo (Dif. 6)", attr: "Inteligencia", trait: "Ocultismo", effect: "Impide que un mortal note daño físico o colmillos." },
+    { level: 1, tradition: "Nigromancia", name: "Llamar a la Calavera", roll: "Percepción + Ocultismo (Dif. 5)", attr: "Percepción", trait: "Ocultismo", effect: "Haz una pregunta a un cráneo de la víctima." },
+    { level: 2, tradition: "Nigromancia", name: "Mano del Ahorcado", roll: "Inteligencia + Ocultismo (Dif. 6)", attr: "Inteligencia", trait: "Ocultismo", effect: "Rastrea un objeto o cadáver a distancia." },
+  ],
+  VDA20: [
+    { level: 1, tradition: "Taumaturgia", name: "Comunicación con el Sire", roll: "Inteligencia + Ocultismo (Dif. 4)", attr: "Inteligencia", trait: "Ocultismo", effect: "Envía voz mental a tu Sire desde lejos." },
+    { level: 1, tradition: "Taumaturgia", name: "Defensa del Refugio Sagrado", roll: "Inteligencia + Ocultismo (Dif. 4)", attr: "Inteligencia", trait: "Ocultismo", effect: "Vela puertas y ventanas frente al sol." },
+    { level: 2, tradition: "Taumaturgia", name: "Protección contra Ghouls", roll: "Inteligencia + Ocultismo (Dif. 5)", attr: "Inteligencia", trait: "Ocultismo", effect: "Grabado rúnico que quema sirvientes de sangre." },
+    { level: 3, tradition: "Taumaturgia", name: "Círculo contra Lupinos", roll: "Inteligencia + Ocultismo (Dif. 6)", attr: "Inteligencia", trait: "Ocultismo", effect: "Barrera mística contra hombres lobo." },
+    { level: 1, tradition: "Mortis", name: "Sello del Sepulcro", roll: "Inteligencia + Teología u Ocultismo (Dif. 5)", attr: "Inteligencia", trait: "Ocultismo", effect: "Consagra una cripta para conservar cadáveres." },
+    { level: 2, tradition: "Mortis", name: "Interrogar a los Difuntos", roll: "Manipulación + Ocultismo (Dif. 6)", attr: "Manipulación", trait: "Ocultismo", effect: "Un cadáver recién muerto responde 3 preguntas." },
+    { level: 1, tradition: "Koldunismo", name: "Hospitalidad del Bosque", roll: "Carisma + Ocultismo (Dif. 5)", attr: "Carisma", trait: "Ocultismo", effect: "Pide permiso a los espíritus de la tierra." },
+    { level: 2, tradition: "Koldunismo", name: "Caminos de la Nieve", roll: "Inteligencia + Sabiduría Popular (Dif. 6)", attr: "Inteligencia", trait: "Sabiduría Popular", effect: "Camina sin hundirse ni dejar huella en nieve." },
+  ],
+};
+
+export const ROAD_AURAS_TABLE = [
+  { rating: "10", mod: "+2", aura: "Irradia presencia sobrenatural inequívoca del Camino." },
+  { rating: "8–9", mod: "+1", aura: "Aura intensa: −1 Dif. (o +1 dado) en interacciones acordes." },
+  { rating: "4–7", mod: "0", aura: "Sin modificador destacado; aura equilibrada." },
+  { rating: "2–3", mod: "+1 Dif.", aura: "Aura perturbadora ante devotos u opuestos." },
+  { rating: "1", mod: "+2 Dif.", aura: "Aura monstruosa o decadente; casi imposible ocultarla." },
+];
+
+export const ROAD_VIRTUES_GUIDE = [
+  { road: "Camino de la Humanidad", virtues: "Conciencia + Autocontrol", focus: "Preservar empatía mortal y evitar la Bestia." },
+  { road: "Camino del Cielo", virtues: "Conciencia + Autocontrol", focus: "Servir a Dios y al deber frente al pecado." },
+  { road: "Camino de los Reyes", virtues: "Convicción + Autocontrol", focus: "Honor, jerarquía feudal y nobleza." },
+  { road: "Camino de la Bestia", virtues: "Convicción + Instinto", focus: "Instinto depredador y supervivencia pura." },
+  { road: "Camino de los Huesos", virtues: "Convicción + Autocontrol", focus: "Estudio frío de la muerte y la trascendencia." },
+  { road: "Camino de la Noche", virtues: "Convicción + Instinto", focus: "Terror, oscuridad y dominio sobre la fe débil." },
+  { road: "Camino del Pecado", virtues: "Convicción + Instinto", focus: "Tentación, deseo y liberación de tabúes." },
+  { road: "Camino de la Sangre", virtues: "Convicción + Autocontrol", focus: "Pureza de la sangre y venganza justa." },
+];

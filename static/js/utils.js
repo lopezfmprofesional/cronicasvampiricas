@@ -116,6 +116,104 @@ export const V20_HEALTH_LABELS = [
   "Magullado", "Lastimado", "Lesionado", "Herido", "Malherido", "Tullido", "Incapacitado",
 ];
 
+export const DOMAIN_TYPES = [
+  "Distrito / Dominio", "Feudo / Comarca", "Elíseo", "Refugio",
+  "Coto de Caza", "Rebaño", "Barrio Disputado", "Tierra Sagrada / Abadía",
+];
+
+export const MASQUERADE_STATUSES = [
+  "Segura", "Bajo presión", "Inestable", "Comprometida", "Caza de Sangre",
+];
+
+export function getCharacterAlerts(ch, edition = "V5") {
+  if (!ch) return { woundPenalty: 0, woundLabel: "", incapacitated: false, alerts: [] };
+  const hMax = Math.max(1, Number(ch.health_max) || 7);
+  const wMax = Math.max(1, Number(ch.willpower_max) || 6);
+  const hAgg = Number(ch.health_aggravated) || 0;
+  const hSup = Number(ch.health_superficial) || 0;
+  const hBash = Number(ch.health_bashing) || 0;
+  const wAgg = Number(ch.willpower_aggravated) || 0;
+  const wSup = Number(ch.willpower_superficial) || 0;
+  const alerts = [];
+
+  if (edition === "V5") {
+    let woundPenalty = 0;
+    const hTotal = hAgg + hSup;
+    const wTotal = wAgg + wSup;
+    const incapacitated = hAgg >= hMax;
+    if (incapacitated) {
+      alerts.push({ level: "crimson", text: "Incapacitado / Letargo" });
+    } else if (hTotal >= hMax) {
+      woundPenalty -= 2;
+      alerts.push({ level: "crimson", text: "Deterioro Salud (−2)" });
+    }
+    if (wTotal >= wMax) {
+      woundPenalty -= 2;
+      alerts.push({ level: "amber", text: "Deterioro Voluntad (−2)" });
+    }
+    const hunger = Number(ch.hunger) || 0;
+    if (hunger >= 5) {
+      alerts.push({ level: "crimson", text: "Ansia 5 (riesgo Frenesí)" });
+    } else if (hunger === 4) {
+      alerts.push({ level: "amber", text: "Ansia alta (4)" });
+    }
+    return {
+      woundPenalty,
+      woundLabel: incapacitated ? "Letargo" : woundPenalty < 0 ? `Deterioro (${woundPenalty})` : "",
+      incapacitated,
+      alerts,
+    };
+  }
+
+  // V20 y VDA20: tabla clásica de heridas
+  const occ = hAgg + hSup + hBash;
+  let woundPenalty = 0;
+  let woundLabel = "";
+  let incapacitated = false;
+  if (occ >= hMax) {
+    woundPenalty = -5;
+    woundLabel = "Incapacitado";
+    incapacitated = true;
+    alerts.push({ level: "crimson", text: "Incapacitado / Letargo" });
+  } else if (occ >= 6) {
+    woundPenalty = -5;
+    woundLabel = "Tullido (−5)";
+    alerts.push({ level: "crimson", text: "Tullido (−5)" });
+  } else if (occ >= 4) {
+    woundPenalty = -2;
+    woundLabel = occ === 5 ? "Malherido (−2)" : "Herido (−2)";
+    alerts.push({ level: "amber", text: woundLabel });
+  } else if (occ >= 2) {
+    woundPenalty = -1;
+    woundLabel = occ === 3 ? "Lesionado (−1)" : "Lastimado (−1)";
+    alerts.push({ level: "gold", text: woundLabel });
+  } else if (occ === 1) {
+    woundLabel = "Magullado (0)";
+  }
+  return { woundPenalty, woundLabel, incapacitated, alerts };
+}
+
+export function readImageAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    if (!file) {
+      reject(new Error("No se seleccionó ningún archivo."));
+      return;
+    }
+    if (!file.type.startsWith("image/")) {
+      reject(new Error("El archivo debe ser una imagen (PNG, JPG, WEBP o GIF)."));
+      return;
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      reject(new Error("La imagen no puede superar los 4 MB."));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("No se pudo leer la imagen."));
+    reader.readAsDataURL(file);
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Definiciones oficiales de Atributos, Habilidades y Virtudes (V5 y V20)
 // ---------------------------------------------------------------------------

@@ -205,6 +205,12 @@ class TestDatabaseAndAPI(unittest.TestCase):
             "/js/reference_data.js",
             "/js/views/sheet.js",
             "/js/views/reference.js",
+            "/js/npc_templates.js",
+            "/js/export_md.js",
+            "/js/mesa.js",
+            "/js/views/combat.js",
+            "/js/views/sessions.js",
+            "/js/views/domains.js",
         ]:
             st, h, content = self._req("GET", asset)
             self.assertEqual(st, 200, f"Fallo cargando {asset}")
@@ -425,6 +431,102 @@ class TestDatabaseAndAPI(unittest.TestCase):
             self.assertEqual(ch_list[0]["title"], "Legacy V5")
             created_da = db.create_chronicle(leg_db, {"title": "Constantinopla 1204", "edition": "VDA20"})
             self.assertEqual(created_da["edition"], "VDA20")
+
+    def test_sessions_domains_combat_uploads_backups_and_public_mesa(self):
+        # 1. Vista /mesa HTML y activos
+        st, h, mesa_html = self._req("GET", "/mesa")
+        self.assertEqual(st, 200)
+        self.assertIn("text/html", h.get("Content-Type", "").lower())
+        self.assertIn("mesa.js", mesa_html)
+
+        # 2. Subida de imagen PNG válida (1x1) y descarga
+        tiny_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        st, _, up = self._req("POST", "/api/uploads", {"filename": "test.png", "data_url": tiny_png})
+        self.assertEqual(st, 201)
+        self.assertTrue(up["url"].startswith("/uploads/img_"))
+        with urllib.request.urlopen(f"{self.base_url}{up['url']}", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("Content-Type"), "image/png")
+
+        # Rechazo 400 de archivo no imagen
+        st, _, err = self._req("POST", "/api/uploads", {"filename": "evil.txt", "data_url": "data:text/plain;base64,SGVsbG8="})
+        self.assertEqual(st, 400)
+        self.assertIn("error", err)
+
+        # 3. Crónica con retrato, mapa, sesiones, dominios y combate
+        st, _, ch = self._req("POST", "/api/chronicles", {
+            "title": "Granada 1492", "edition": "VDA20", "map_image_url": up["url"],
+        })
+        self.assertEqual(st, 201)
+        cid = ch["id"]
+
+        st, _, pc = self._req("POST", f"/api/chronicles/{cid}/characters", {
+            "role": "pc", "name": "Zaynab", "clan": "Lasombra", "portrait_url": up["url"],
+            "secret_notes": "SECRETO_SUPER_OCULTO", "traits": {"attributes": {"Destreza": 3, "Astucia": 4}},
+            "disciplines": [{"name": "Celeridad", "level": 2}],
+        })
+        self.assertEqual(st, 201)
+        st, _, hidden_npc = self._req("POST", f"/api/chronicles/{cid}/characters", {
+            "role": "antagonist", "name": "Espía Oculto", "is_secret": True, "secret_notes": "TRAMPA",
+        })
+        self.assertEqual(st, 201)
+
+        # Puntos clave (uno público revelado, otro oculto)
+        self._req("POST", f"/api/chronicles/{cid}/keypoints", {
+            "title": "Pista visible", "visibility": "Revelado", "is_secret": False, "secret_notes": "NO_VER",
+        })
+        self._req("POST", f"/api/chronicles/{cid}/keypoints", {
+            "title": "Pista secreta", "visibility": "Oculto", "is_secret": False,
+        })
+
+        # Sesión y Dominio
+        st, _, sess = self._req("POST", f"/api/chronicles/{cid}/sessions", {
+            "session_number": 1, "title": "La caída de la torre", "xp_awarded": 3, "recap": "Entraron al Albaicín.",
+        })
+        self.assertEqual(st, 201)
+        st, _, dom = self._req("POST", f"/api/chronicles/{cid}/domains", {
+            "name": "Albaicín", "domain_type": "Feudo / Comarca", "controller_id": pc["id"], "hunting_difficulty": 2,
+        })
+        self.assertEqual(st, 201)
+
+        # Combate: añadir, tirar iniciativa a todos, cambiar estado y limpiar
+        st, _, ent = self._req("POST", f"/api/chronicles/{cid}/combat", {"character_id": pc["id"]})
+        self.assertEqual(st, 201)
+        self.assertEqual(ent["celerity_actions"], 2)
+        st, _, rolled = self._req("POST", f"/api/chronicles/{cid}/combat/roll-all", {"apply_wounds": True})
+        self.assertEqual(st, 200)
+        self.assertGreaterEqual(rolled["combat_entries"][0]["initiative"], 8)  # min 1 + 3 + 4
+        st, _, cstate = self._req("PATCH", f"/api/chronicles/{cid}/combat/state", {"combat_round": 2, "combat_turn_index": 0, "reset_acted": True})
+        self.assertEqual(st, 200)
+        self.assertEqual(cstate["combat_round"], 2)
+
+        # 4. Filtrado estricto en vista pública /api/public/chronicles/<id>/table
+        st, _, pub = self._req("GET", f"/api/public/chronicles/{cid}/table")
+        self.assertEqual(st, 200)
+        self.assertEqual(len(pub["characters"]), 1)
+        self.assertEqual(pub["characters"][0]["name"], "Zaynab")
+        self.assertNotIn("secret_notes", pub["characters"][0])
+        self.assertEqual(len(pub["key_points"]), 1)
+        self.assertEqual(pub["key_points"][0]["title"], "Pista visible")
+        self.assertNotIn("secret_notes", pub["key_points"][0])
+
+        # 5. Exportar / importar conserva sessions, domains, portrait_url y map_image_url
+        st, _, bundle = self._req("GET", f"/api/chronicles/{cid}/export")
+        self.assertEqual(st, 200)
+        st, _, imp = self._req("POST", "/api/chronicles/import", bundle)
+        self.assertEqual(st, 201)
+        st, _, imp_ov = self._req("GET", f"/api/chronicles/{imp['id']}/overview")
+        self.assertEqual(imp_ov["chronicle"]["map_image_url"], up["url"])
+        self.assertEqual(len(imp_ov["sessions"]), 1)
+        self.assertEqual(len(imp_ov["domains"]), 1)
+        imp_zaynab = next(c for c in imp_ov["characters"] if c["name"] == "Zaynab")
+        self.assertEqual(imp_zaynab["portrait_url"], up["url"])
+
+        # 6. Backups rotativos SQLite (máximo 3)
+        for _ in range(4):
+            db.backup_db_if_needed(self.db_path, max_backups=3)
+        backups = list((self.db_path.parent / "backups").glob(f"{self.db_path.stem}_*.db"))
+        self.assertEqual(len(backups), 3)
 
 
 if __name__ == "__main__":

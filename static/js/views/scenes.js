@@ -8,6 +8,7 @@ import {
   slugClass,
   statusBadgeClass,
 } from "../utils.js";
+import { openCharacterSheetModal } from "./sheet.js";
 
 const sceneFilter = { status: "", session: "" };
 
@@ -116,6 +117,10 @@ export function renderScenesView(container, ctx) {
     });
   });
 
+  container.querySelectorAll("[data-open-sheet]").forEach((btn) => {
+    btn.addEventListener("click", () => openCharacterSheetModal(ctx, Number(btn.dataset.openSheet)));
+  });
+
   container.querySelectorAll("[data-del-scene]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const sc = ctx.state.overview.scenes.find((s) => s.id === Number(btn.dataset.delScene));
@@ -137,7 +142,7 @@ function renderSceneCard(sc, charMap, hideSecrets) {
   const tags = (sc.character_ids || [])
     .map((id) => charMap.get(id))
     .filter((c) => c && (!hideSecrets || !c.is_secret))
-    .map((c) => `<span class="badge ${c.role === "pc" ? "badge-gold" : c.role === "antagonist" ? "badge-crimson" : "badge-violet"}">${escapeHtml(c.name)}</span>`)
+    .map((c) => `<button type="button" class="badge badge-click ${c.role === "pc" ? "badge-gold" : c.role === "antagonist" ? "badge-crimson" : "badge-violet"}" data-open-sheet="${c.id}" title="Abrir hoja de ${escapeHtml(c.name)}">${escapeHtml(c.name)}</button>`)
     .join("");
 
   return `

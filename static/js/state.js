@@ -67,3 +67,15 @@ export function getRolls({ includeHidden = false } = {}) {
   if (includeHidden || !state.hideSecrets) return list;
   return list.filter((r) => !r.is_secret);
 }
+
+export function getSessions({ includeHidden = false } = {}) {
+  const list = state.overview?.sessions || [];
+  if (includeHidden || !state.hideSecrets) return list;
+  return list.filter((s) => !s.is_secret);
+}
+
+export function getDomains({ includeHidden = false } = {}) {
+  const list = state.overview?.domains || [];
+  if (includeHidden || !state.hideSecrets) return list;
+  return list.filter((d) => !d.is_secret);
+}

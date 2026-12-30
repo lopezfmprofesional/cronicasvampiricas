@@ -17,8 +17,11 @@ import {
   statusBadgeClass,
   renderCharacterTrackers,
   formatCompactAttributes,
+  getCharacterAlerts,
+  readImageAsDataUrl,
 } from "../utils.js";
 import { openCharacterSheetModal } from "./sheet.js";
+import { NPC_TEMPLATES, pickRandomName } from "../npc_templates.js";
 
 const filters = {
   pc: { search: "", clan: "", status: "" },
@@ -70,7 +73,8 @@ export function renderCharactersView(container, ctx, mode = "pc") {
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         ${isPcView
           ? `<button class="btn btn-crimson" id="btn-new-char">+ Nuevo PJ</button>`
-          : `<button class="btn" id="btn-new-npc">+ Nuevo PNJ</button>
+          : `<button class="btn btn-gold" id="btn-quick-npc">⚡ PNJ rápido</button>
+             <button class="btn" id="btn-new-npc">+ Nuevo PNJ</button>
              <button class="btn btn-crimson" id="btn-new-antag">+ Nuevo Antagonista</button>`}
       </div>
     </div>
@@ -147,6 +151,8 @@ export function renderCharactersView(container, ctx, mode = "pc") {
     openCharacterModal(ctx, null, "npc"));
   container.querySelector("#btn-new-antag")?.addEventListener("click", () =>
     openCharacterModal(ctx, null, "antagonist"));
+  container.querySelector("#btn-quick-npc")?.addEventListener("click", () =>
+    openQuickNpcModal(ctx));
 
   // Acciones por tarjeta
   container.querySelectorAll("[data-sheet-char]").forEach((btn) => {
@@ -204,16 +210,22 @@ function renderCharCard(ch, edition, hideSecrets) {
   const isAntag = ch.role === "antagonist";
   const attrStrip = formatCompactAttributes(ch, edition);
   const roadName = edition === "VDA20" ? normalizeTraits(ch.traits, edition).road_name : "";
+  const alerts = getCharacterAlerts(ch, edition).alerts;
 
   return `
     <article class="card ${isAntag ? "card-crimson" : ""}">
       <div class="card-header">
-        <div style="min-width:0">
+        <div style="display:flex;gap:11px;min-width:0;align-items:flex-start">
+          ${ch.portrait_url
+            ? `<img src="${escapeHtml(ch.portrait_url)}" alt="${escapeHtml(ch.name)}" class="avatar-md" />`
+            : ""}
+          <div style="min-width:0">
           <div class="badges" style="margin-bottom:4px">
             <span class="badge ${ch.role === "pc" ? "badge-gold" : ch.role === "antagonist" ? "badge-crimson" : "badge-violet"}">${roleLabel(ch.role)}</span>
             ${ch.status ? `<span class="badge ${statusBadgeClass(ch.status)}">${escapeHtml(ch.status)}</span>` : ""}
             ${ch.role !== "pc" ? `<span class="badge ${threatBadgeClass(ch.threat_level)}">Amenaza: ${escapeHtml(ch.threat_level || "Media")}</span>` : ""}
             ${ch.is_secret ? `<span class="badge badge-secret">Oculto</span>` : ""}
+            ${alerts.map((a) => `<span class="badge badge-${a.level}">${escapeHtml(a.text)}</span>`).join("")}
           </div>
           <h3>${escapeHtml(ch.name)}</h3>
           <div class="muted" style="font-size:0.8rem">
@@ -223,6 +235,7 @@ function renderCharCard(ch, edition, hideSecrets) {
             ${ch.generation ? ` · Gen. ${escapeHtml(ch.generation)}` : ""}
           </div>
           ${ch.player_name ? `<div class="text-gold" style="font-size:0.76rem;margin-top:2px">Jugador: ${escapeHtml(ch.player_name)}</div>` : ""}
+          </div>
         </div>
         <div class="card-actions">
           <button class="btn btn-xs btn-gold" data-sheet-char="${ch.id}" title="Abrir hoja completa de atributos y habilidades">📋 Hoja</button>
@@ -309,6 +322,7 @@ export function openCharacterModal(ctx, existing = null, defaultRole = "pc") {
   const currentRoad = edition === "VDA20" ? normalizeTraits(ch.traits, edition).road_name : "";
 
   let discRows = Array.isArray(ch.disciplines) ? ch.disciplines.map((d) => ({ ...d })) : [];
+  let portraitUrl = ch.portrait_url || "";
 
   const renderDiscEditor = (container) => {
     const listEl = container.querySelector("#disc-editor-list");
@@ -336,6 +350,21 @@ export function openCharacterModal(ctx, existing = null, defaultRole = "pc") {
     isEdit ? `Editar ficha: ${ch.name}` : `Nueva ficha (${roleLabel(ch.role)})`,
     `
     <form id="char-form" class="form-grid">
+      <div class="form-section-title">Retrato local (opcional)</div>
+      <div class="field form-full" style="flex-direction:row;align-items:center;gap:12px;flex-wrap:wrap">
+        <div id="portrait-preview-wrap">
+          ${portraitUrl
+            ? `<img src="${escapeHtml(portraitUrl)}" alt="Retrato" class="avatar-md" />`
+            : `<div class="avatar-md avatar-placeholder">☽</div>`}
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <button type="button" class="btn btn-sm" id="btn-upload-portrait">🖼 Subir imagen</button>
+          <button type="button" class="btn btn-sm btn-ghost ${portraitUrl ? "" : "hidden"}" id="btn-clear-portrait">Quitar</button>
+          <input type="file" id="f-portrait-file" accept="image/*" hidden />
+          <span class="muted" style="font-size:0.75rem">PNG/JPG/WEBP/GIF máx. 4 MB (se guarda localmente en data/uploads/)</span>
+        </div>
+      </div>
+
       <div class="form-section-title">Identidad</div>
       <div class="field">
         <label for="f-name">Nombre *</label>
@@ -493,6 +522,31 @@ export function openCharacterModal(ctx, existing = null, defaultRole = "pc") {
     {
       onMount: (root) => {
         renderDiscEditor(root);
+        const portraitFile = root.querySelector("#f-portrait-file");
+        const prevWrap = root.querySelector("#portrait-preview-wrap");
+        const clearBtn = root.querySelector("#btn-clear-portrait");
+        root.querySelector("#btn-upload-portrait").addEventListener("click", () => portraitFile.click());
+        portraitFile.addEventListener("change", async () => {
+          const file = portraitFile.files?.[0];
+          if (!file) return;
+          try {
+            const dataUrl = await readImageAsDataUrl(file);
+            const up = await ctx.api.uploadImage(file.name, dataUrl);
+            portraitUrl = up.url;
+            prevWrap.innerHTML = `<img src="${escapeHtml(portraitUrl)}" alt="Retrato" class="avatar-md" />`;
+            clearBtn.classList.remove("hidden");
+            ctx.showToast("Retrato cargado.", "success");
+          } catch (err) {
+            ctx.showToast(err.message, "error");
+          } finally {
+            portraitFile.value = "";
+          }
+        });
+        clearBtn.addEventListener("click", () => {
+          portraitUrl = "";
+          prevWrap.innerHTML = `<div class="avatar-md avatar-placeholder">☽</div>`;
+          clearBtn.classList.add("hidden");
+        });
         root.querySelector("#btn-add-disc").addEventListener("click", () => {
           discRows.push({ name: "", level: 1 });
           renderDiscEditor(root);
@@ -536,6 +590,7 @@ export function openCharacterModal(ctx, existing = null, defaultRole = "pc") {
             motivations: root.querySelector("#f-motiv").value.trim(),
             notes: root.querySelector("#f-notes").value.trim(),
             secret_notes: root.querySelector("#f-snotes").value.trim(),
+            portrait_url: portraitUrl,
           };
           if (edition === "V5") {
             payload.predator_type = root.querySelector("#f-pred").value.trim();
@@ -574,4 +629,50 @@ export function openCharacterModal(ctx, existing = null, defaultRole = "pc") {
       },
     },
   );
+}
+
+function openQuickNpcModal(ctx) {
+  const edition = getEdition();
+  const list = NPC_TEMPLATES[edition] || NPC_TEMPLATES.V5;
+  ctx.openModal(`Generador rápido de PNJs (${edition})`, `
+    <p class="muted" style="font-size:0.84rem;margin-bottom:12px">
+      Elige una plantilla para crear al instante un PNJ o enemigo con atributos, habilidades, salud y disciplinas listas para usar.
+    </p>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      ${list.map((tpl) => `
+        <div class="card" style="padding:11px 14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+          <div style="min-width:0;flex:1">
+            <div class="badges" style="margin-bottom:3px">
+              <span class="badge ${tpl.role === "antagonist" ? "badge-crimson" : "badge-violet"}">${roleLabel(tpl.role)}</span>
+              <span class="badge ${threatBadgeClass(tpl.threat_level)}">${escapeHtml(tpl.threat_level)}</span>
+              <span class="badge mono">Res. ${tpl.quick_pool}d10</span>
+            </div>
+            <strong>${escapeHtml(tpl.label)}</strong>
+            <div class="muted" style="font-size:0.78rem">${escapeHtml(tpl.concept)}</div>
+          </div>
+          <button type="button" class="btn btn-sm btn-crimson" data-spawn-tpl="${tpl.id}">⚡ Crear</button>
+        </div>`).join("")}
+    </div>`, {
+    onMount: (root) => {
+      root.querySelectorAll("[data-spawn-tpl]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const tpl = list.find((t) => t.id === btn.dataset.spawnTpl);
+          if (!tpl) return;
+          const generatedName = `${pickRandomName(edition)} (${tpl.label.split("/")[0].trim()})`;
+          try {
+            await ctx.api.createCharacter(ctx.state.activeChronicleId, {
+              ...tpl,
+              name: generatedName,
+            });
+            ctx.closeModal();
+            await ctx.reloadOverview();
+            ctx.renderActiveView();
+            ctx.showToast(`Creado “${generatedName}”.`, "success");
+          } catch (err) {
+            ctx.showToast(err.message, "error");
+          }
+        });
+      });
+    },
+  });
 }

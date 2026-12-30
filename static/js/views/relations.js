@@ -7,6 +7,7 @@ import {
   escapeHtml,
   roleLabel,
 } from "../utils.js";
+import { openCharacterSheetModal } from "./sheet.js";
 
 let editingRelId = null;
 
@@ -57,13 +58,24 @@ export function renderRelationsView(container, ctx) {
       </g>`;
   }).join("");
 
-  const nodesSvg = chars.map((c) => `
-    <g class="rel-node" data-node-id="${c.id}" transform="translate(${c.graph_x || 0}, ${c.graph_y || 0})">
-      <circle r="24" fill="${nodeFill(c.role)}" stroke="${nodeStroke(c.role)}" stroke-width="2.4" ${c.is_secret ? 'stroke-dasharray="4,3"' : ""} />
-      <text class="rel-node-label" y="39">${escapeHtml(c.name)}</text>
-      <text class="rel-node-sub" y="52">${escapeHtml(c.clan || roleLabel(c.role))}</text>
-      <text y="5" text-anchor="middle" fill="${nodeStroke(c.role)}" font-size="13" font-weight="700">${c.role === "pc" ? "PJ" : c.role === "antagonist" ? "⚔" : "☽"}</text>
-    </g>`).join("");
+  const portraitClips = chars.filter((c) => c.portrait_url).map((c) => `
+    <clipPath id="rel-clip-${c.id}">
+      <circle cx="0" cy="0" r="22" />
+    </clipPath>`).join("");
+
+  const nodesSvg = chars.map((c) => {
+    const inner = c.portrait_url
+      ? `<image href="${escapeHtml(c.portrait_url)}" x="-22" y="-22" width="44" height="44" preserveAspectRatio="xMidYMid slice" clip-path="url(#rel-clip-${c.id})" />`
+      : `<text y="5" text-anchor="middle" fill="${nodeStroke(c.role)}" font-size="13" font-weight="700">${c.role === "pc" ? "PJ" : c.role === "antagonist" ? "⚔" : "☽"}</text>`;
+    return `
+      <g class="rel-node" data-node-id="${c.id}" transform="translate(${c.graph_x || 0}, ${c.graph_y || 0})">
+        <title>Arrastra para mover · doble clic para abrir hoja</title>
+        <circle r="24" fill="${nodeFill(c.role)}" stroke="${nodeStroke(c.role)}" stroke-width="2.4" ${c.is_secret ? 'stroke-dasharray="4,3"' : ""} />
+        ${inner}
+        <text class="rel-node-label" y="39">${escapeHtml(c.name)}</text>
+        <text class="rel-node-sub" y="52">${escapeHtml(c.clan || roleLabel(c.role))}</text>
+      </g>`;
+  }).join("");
 
   const editingRel = editingRelId ? ctx.state.overview.relationships.find((r) => r.id === editingRelId) : null;
 
@@ -118,7 +130,7 @@ export function renderRelationsView(container, ctx) {
         </div>
 
         <svg id="relations-svg" viewBox="${-viewW / 2} ${-viewH / 2} ${viewW} ${viewH}" role="img" aria-label="Grafo de relaciones">
-          <defs>${markerDefs}</defs>
+          <defs>${markerDefs}${portraitClips}</defs>
           <g id="edges-layer">${edgesSvg}</g>
           <g id="nodes-layer">${nodesSvg}</g>
         </svg>
@@ -214,6 +226,9 @@ export function renderRelationsView(container, ctx) {
         y: ch.graph_y || 0,
       };
       nodeEl.setPointerCapture(ev.pointerId);
+    });
+    nodeEl.addEventListener("dblclick", () => {
+      openCharacterSheetModal(ctx, Number(nodeEl.dataset.nodeId));
     });
   });
 

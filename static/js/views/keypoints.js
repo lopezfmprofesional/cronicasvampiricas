@@ -11,6 +11,7 @@ import {
   statusBadgeClass,
   renderClockSvg,
 } from "../utils.js";
+import { openCharacterSheetModal } from "./sheet.js";
 
 const kpFilter = { category: "", visibility: "" };
 
@@ -55,7 +56,7 @@ export function renderKeyPointsView(container, ctx) {
         const ctags = (kp.character_ids || [])
           .map((id) => charMap.get(id))
           .filter((c) => c && (!ctx.state.hideSecrets || !c.is_secret))
-          .map((c) => `<span class="badge">${escapeHtml(c.name)}</span>`).join("");
+          .map((c) => `<button type="button" class="badge badge-click" data-open-sheet="${c.id}" title="Abrir hoja de ${escapeHtml(c.name)}">${escapeHtml(c.name)}</button>`).join("");
 
         return `
           <article class="card ${kp.category === "Ruptura de Mascarada" ? "card-crimson" : ""}">
@@ -204,6 +205,9 @@ export function renderKeyPointsView(container, ctx) {
       const kp = ctx.state.overview.key_points.find((k) => k.id === Number(btn.dataset.editKp));
       if (kp) openKeyPointModal(ctx, kp);
     });
+  });
+  container.querySelectorAll("[data-open-sheet]").forEach((btn) => {
+    btn.addEventListener("click", () => openCharacterSheetModal(ctx, Number(btn.dataset.openSheet)));
   });
   container.querySelectorAll("[data-del-kp]").forEach((btn) => {
     btn.addEventListener("click", async () => {

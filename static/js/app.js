@@ -10,6 +10,9 @@ import { renderKeyPointsView } from "./views/keypoints.js";
 import { renderRelationsView } from "./views/relations.js";
 import { renderDiceView, renderDiceDrawer } from "./views/dice.js";
 import { renderReferenceView } from "./views/reference.js";
+import { renderCombatView } from "./views/combat.js";
+import { renderSessionsView } from "./views/sessions.js";
+import { renderDomainsView } from "./views/domains.js";
 
 // ---------------------------------------------------------------------------
 // Toasts y modales
@@ -164,6 +167,7 @@ function updateBadges() {
   set("badge-npcs", npcs);
   set("badge-scenes", scenes);
   set("badge-kp", kps);
+  set("badge-sessions", (state.overview?.sessions || []).filter((s) => !state.hideSecrets || !s.is_secret).length);
 }
 
 export function renderActiveView() {
@@ -191,6 +195,15 @@ export function renderActiveView() {
       break;
     case "scenes":
       renderScenesView(container, ctx);
+      break;
+    case "sessions":
+      renderSessionsView(container, ctx);
+      break;
+    case "domains":
+      renderDomainsView(container, ctx);
+      break;
+    case "combat":
+      renderCombatView(container, ctx);
       break;
     case "keypoints":
       renderKeyPointsView(container, ctx);
@@ -567,6 +580,11 @@ function bindGlobalEvents() {
     if (state.diceDrawerOpen) refreshDiceDrawer();
   });
 
+  document.getElementById("btn-open-mesa").addEventListener("click", () => {
+    const cid = state.activeChronicleId;
+    window.open(cid ? `/mesa?chronicle=${cid}` : "/mesa", "_blank");
+  });
+
   document.getElementById("btn-open-reference").addEventListener("click", () => {
     navigate("reference");
   });
@@ -590,6 +608,38 @@ function bindGlobalEvents() {
     if (e.key === "Escape") {
       closeModal();
       document.getElementById("search-results").classList.add("hidden");
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      document.getElementById("global-search").focus();
+      return;
+    }
+    const tag = (e.target?.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+    const key = e.key.toLowerCase();
+    if (key === "d") {
+      if (state.diceDrawerOpen) closeDiceDrawer();
+      else openDiceDrawer();
+    } else if (key === "r") {
+      navigate("reference");
+    } else if (key === "c") {
+      navigate("combat");
+    } else if (key === "s") {
+      document.getElementById("btn-hide-secrets").click();
+    } else if (e.key === "?") {
+      openModal("Atajos de teclado en mesa", `
+        <div class="shortcuts-grid">
+          <div><kbd>Ctrl</kbd> + <kbd>K</kbd></div><div>Buscar PJ, PNJ, escena o pista</div>
+          <div><kbd>D</kbd></div><div>Abrir / cerrar cajón de dados</div>
+          <div><kbd>R</kbd></div><div>Abrir Referencia, Disciplinas y Rituales</div>
+          <div><kbd>C</kbd></div><div>Ir a Combate y Turnos</div>
+          <div><kbd>S</kbd></div><div>Activar / desactivar Modo Pantalla (ocultar secretos)</div>
+          <div><kbd>Esc</kbd></div><div>Cerrar modal o buscador</div>
+          <div><kbd>?</kbd></div><div>Mostrar esta ayuda</div>
+        </div>`);
     }
   });
 

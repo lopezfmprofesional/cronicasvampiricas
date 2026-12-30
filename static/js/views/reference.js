@@ -1,7 +1,7 @@
 // Vista: Consultor rápido de Tiradas de Acciones y Resumen de Disciplinas
 
 import { getEdition, getCharacters } from "../state.js";
-import { ACTION_CATEGORIES, ACTION_ROLLS, DISCIPLINES_SUMMARY } from "../reference_data.js";
+import { ACTION_CATEGORIES, ACTION_ROLLS, DISCIPLINES_SUMMARY, RITUALS_SUMMARY, ROAD_AURAS_TABLE, ROAD_VIRTUES_GUIDE } from "../reference_data.js";
 import { escapeHtml, getTraitValue, isClassicEdition, editionLabel } from "../utils.js";
 
 const refState = {
@@ -94,7 +94,7 @@ export function renderReferenceView(container, ctx) {
           }).join("")}
         </div>`;
     }
-  } else {
+  } else if (refState.tab === "disciplines") {
     const discList = DISCIPLINES_SUMMARY[edition] || [];
     const filteredDiscs = discList.filter((d) => {
       if (refState.discFilter && d.name !== refState.discFilter) return false;
@@ -154,6 +154,78 @@ export function renderReferenceView(container, ctx) {
             </article>`).join("")}
         </div>`;
     }
+  } else {
+    const rituals = (RITUALS_SUMMARY[edition] || []).filter((r) => {
+      if (!q) return true;
+      return _norm(`${r.name} ${r.tradition} ${r.roll} ${r.effect}`).includes(q);
+    });
+    const showRoads = isClassicEdition(edition);
+
+    contentHtml = `
+      <div class="grid-${showRoads ? 2 : 1}" style="align-items:start;gap:16px">
+        <article class="card ref-card">
+          <div class="card-header" style="margin-bottom:8px">
+            <h3>Rituales esenciales (${editionLabel(edition)})</h3>
+          </div>
+          <table class="disc-table">
+            <thead>
+              <tr><th style="width:28px">Niv</th><th>Ritual / Tradición</th><th>Qué se tira</th><th style="width:48px"></th></tr>
+            </thead>
+            <tbody>
+              ${rituals.map((r) => {
+                const calc = calcPool(selectedChar, r.attr, r.trait, edition);
+                return `
+                  <tr>
+                    <td class="mono text-gold">${r.level}</td>
+                    <td>
+                      <strong>${escapeHtml(r.name)}</strong>
+                      <div class="muted" style="font-size:0.72rem">${escapeHtml(r.tradition)} — ${escapeHtml(r.effect)}</div>
+                    </td>
+                    <td>
+                      <div class="mono" style="font-size:0.75rem">${escapeHtml(r.roll)}</div>
+                      ${calc ? `<div class="ref-calc-mini mono">${escapeHtml(calc.text)}</div>` : ""}
+                    </td>
+                    <td style="text-align:right">
+                      <button class="btn btn-xs btn-crimson" data-ref-roll-title="${escapeHtml(r.name)}" data-ref-roll-pool="${calc ? calc.total : (selectedChar?.quick_pool || 5)}" data-ref-roll-diff="${isClassicEdition(edition) ? (r.level + 3) : (r.level + 1)}" title="Tirar ritual">⚄</button>
+                    </td>
+                  </tr>`;
+              }).join("") || `<tr><td colspan="4" class="muted">Sin rituales que coincidan.</td></tr>`}
+            </tbody>
+          </table>
+        </article>
+
+        ${showRoads ? `
+          <div style="display:flex;flex-direction:column;gap:16px">
+            <article class="card ref-card">
+              <div class="card-header" style="margin-bottom:6px"><h3>Auras de Camino / Senda</h3></div>
+              <table class="disc-table">
+                <thead><tr><th>Valor</th><th>Modif.</th><th>Aura</th></tr></thead>
+                <tbody>
+                  ${ROAD_AURAS_TABLE.map((a) => `
+                    <tr>
+                      <td class="mono text-gold">${escapeHtml(a.rating)}</td>
+                      <td class="mono">${escapeHtml(a.mod)}</td>
+                      <td class="soft" style="font-size:0.78rem">${escapeHtml(a.aura)}</td>
+                    </tr>`).join("")}
+                </tbody>
+              </table>
+            </article>
+            <article class="card ref-card">
+              <div class="card-header" style="margin-bottom:6px"><h3>Virtudes por Camino</h3></div>
+              <table class="disc-table">
+                <thead><tr><th>Camino</th><th>Virtudes</th><th>Enfoque</th></tr></thead>
+                <tbody>
+                  ${ROAD_VIRTUES_GUIDE.map((g) => `
+                    <tr>
+                      <td><strong>${escapeHtml(g.road)}</strong></td>
+                      <td class="mono" style="font-size:0.73rem">${escapeHtml(g.virtues)}</td>
+                      <td class="muted" style="font-size:0.74rem">${escapeHtml(g.focus)}</td>
+                    </tr>`).join("")}
+                </tbody>
+              </table>
+            </article>
+          </div>` : ""}
+      </div>`;
   }
 
   const discNames = (DISCIPLINES_SUMMARY[edition] || []).map((d) => d.name);
@@ -166,7 +238,8 @@ export function renderReferenceView(container, ctx) {
       </div>
       <div class="dice-mode-tabs" style="margin:0">
         <button class="dice-tab ${refState.tab === "actions" ? "active" : ""}" data-reftab="actions">⚔ Tiradas de Acciones</button>
-        <button class="dice-tab ${refState.tab === "disciplines" ? "active" : ""}" data-reftab="disciplines">🩸 Resumen de Disciplinas</button>
+        <button class="dice-tab ${refState.tab === "disciplines" ? "active" : ""}" data-reftab="disciplines">🩸 Disciplinas</button>
+        <button class="dice-tab ${refState.tab === "rituals" ? "active" : ""}" data-reftab="rituals">🕯 Rituales y Caminos</button>
       </div>
     </div>
 

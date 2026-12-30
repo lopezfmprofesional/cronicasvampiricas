@@ -49,6 +49,19 @@
           <span>Escenas y Sesiones</span>
           <span class="nav-badge" id="badge-scenes">0</span>
         </button>
+        <button class="nav-item" data-view="sessions">
+          <span class="nav-icon">📜</span>
+          <span>Diario y PX</span>
+          <span class="nav-badge" id="badge-sessions">0</span>
+        </button>
+        <button class="nav-item" data-view="domains">
+          <span class="nav-icon">🏰</span>
+          <span>Dominios y Feudos</span>
+        </button>
+        <button class="nav-item" data-view="combat">
+          <span class="nav-icon">🗡</span>
+          <span>Combate y Turnos</span>
+        </button>
         <button class="nav-item" data-view="keypoints">
           <span class="nav-icon">✦</span>
           <span>Puntos Clave y Relojes</span>
@@ -71,7 +84,7 @@
       <div class="sidebar-footer">
         <div class="sidebar-hint">
           <strong>Datos locales</strong><br />
-          Autoguardado en SQLite. Usa <em>Exportar</em> para respaldar tu crónica en JSON.
+          Autoguardado + respaldos automáticos en SQLite. Pulsa <kbd>?</kbd> para ver atajos.
         </div>
       </div>
     </aside>
@@ -115,7 +128,11 @@
             <span id="hide-secrets-label">Mostrar Secretos</span>
           </button>
 
-          <button class="btn btn-sm btn-ghost" id="btn-open-reference" title="Consultar tiradas de acciones y resumen de disciplinas">
+          <button class="btn btn-sm btn-ghost" id="btn-open-mesa" title="Abrir vista de solo lectura para jugadores (/mesa)">
+            🖥 Mesa
+          </button>
+
+          <button class="btn btn-sm btn-ghost" id="btn-open-reference" title="Consultar tiradas de acciones y resumen de disciplinas (R)">
             📖 Reglas
           </button>
 

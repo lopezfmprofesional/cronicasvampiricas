@@ -1,7 +1,7 @@
 // Lanzador de Dados completo para V5 y V20 (usable en vista ampliada y en cajón lateral)
 
 import { getEdition, getCharacters, getScenes, getRolls } from "../state.js";
-import { escapeHtml, editionLabel, renderDiceChips, formatTimeShort } from "../utils.js";
+import { escapeHtml, editionLabel, renderDiceChips, formatTimeShort, getCharacterAlerts } from "../utils.js";
 
 const V5_MODES = [
   { id: "v5_pool", label: "Reserva + Ansia" },
@@ -79,6 +79,10 @@ function renderRollerPanel(root, ctx, { inDrawer = false }) {
   const tabsHtml = modes.map((m) =>
     `<button type="button" class="dice-tab ${draft.mode === m.id ? "active" : ""}" data-dmode="${m.id}">${m.label}</button>`
   ).join("");
+
+  const selectedChar = chars.find((c) => String(c.id) === String(draft.characterId)) || null;
+  const charAlerts = selectedChar ? getCharacterAlerts(selectedChar, ed) : { woundPenalty: 0, alerts: [] };
+  const applyPenalty = Boolean(draft.applyWoundPenalty);
 
   let modeFieldsHtml = "";
   if (draft.mode === "v5_pool") {
@@ -186,17 +190,26 @@ function renderRollerPanel(root, ctx, { inDrawer = false }) {
         ${canWpReroll ? `
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap">
             <span class="muted" style="font-size:0.74rem">Pulsa hasta 3 dados <strong>normales</strong> para repetir con Voluntad (los rojos de Ansia no se repiten).</span>
-            <button type="button" class="btn btn-xs btn-gold" id="btn-wp-reroll" ${selCount === 0 ? "disabled" : ""}>
-              ↻ Repetir (${selCount}/3)
-            </button>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              ${latestRoll.character_id ? `<label class="checkbox-row" style="font-size:0.74rem"><input type="checkbox" id="wp-mark-dmg" checked /><span>+1 daño sup. Voluntad</span></label>` : ""}
+              <button type="button" class="btn btn-xs btn-gold" id="btn-wp-reroll" ${selCount === 0 ? "disabled" : ""}>
+                ↻ Repetir (${selCount}/3)
+              </button>
+            </div>
           </div>` : ""}
 
         ${res.willpower_rerolled ? `<div class="muted" style="font-size:0.75rem;margin-top:4px">Repetida con Voluntad (antes: ${res.previous_successes} éxito(s), ${escapeHtml(res.previous_outcome_label || "")}).</div>` : ""}
 
         ${canApplyRouseHunger ? `
-          <button type="button" class="btn btn-xs btn-crimson" id="btn-apply-hunger" data-char-id="${latestRoll.character_id}" style="margin-top:6px">
-            +1 Ansia a ${escapeHtml(latestRoll.character_name)}
-          </button>` : ""}
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px">
+            <button type="button" class="btn btn-xs btn-crimson" id="btn-apply-hunger" data-char-id="${latestRoll.character_id}">
+              +1 Ansia a ${escapeHtml(latestRoll.character_name)}
+            </button>
+            ${(chars.find((c) => c.id === latestRoll.character_id)?.hunger ?? 0) >= 5 ? `
+              <button type="button" class="btn btn-xs btn-danger" id="btn-jump-frenzy">
+                ⚠ Ansia 5: ¡Tirar Frenesí de Hambre!
+              </button>` : ""}
+          </div>` : ""}
       </div>`;
   }
 
@@ -230,6 +243,17 @@ function renderRollerPanel(root, ctx, { inDrawer = false }) {
         <button type="submit" class="btn btn-crimson">⚄ Lanzar dados</button>
       </div>
     </form>
+    ${selectedChar && charAlerts.alerts.length ? `
+      <div class="dice-alert-bar">
+        <div class="badges">
+          ${charAlerts.alerts.map((a) => `<span class="badge badge-${a.level}">${escapeHtml(a.text)}</span>`).join("")}
+        </div>
+        ${charAlerts.woundPenalty < 0 && (draft.mode === "v5_pool" || draft.mode === "v20_pool") ? `
+          <label class="checkbox-row" style="font-size:0.78rem">
+            <input type="checkbox" id="d-apply-wound" ${applyPenalty ? "checked" : ""} />
+            <span>Aplicar penalizador (${charAlerts.woundPenalty} dados)</span>
+          </label>` : ""}
+      </div>` : ""}
     ${latestResultHtml}
   `;
 
@@ -270,6 +294,15 @@ function renderRollerPanel(root, ctx, { inDrawer = false }) {
   root.querySelector("#d-spec")?.addEventListener("change", (e) => { draft.specialty = e.target.checked; });
   root.querySelector("#d-explode")?.addEventListener("change", (e) => { draft.explodeTens = e.target.checked; });
   root.querySelector("#d-reroll-rouse")?.addEventListener("change", (e) => { draft.rerollRouse = e.target.checked; });
+  root.querySelector("#d-apply-wound")?.addEventListener("change", (e) => { draft.applyWoundPenalty = e.target.checked; });
+
+  root.querySelector("#btn-jump-frenzy")?.addEventListener("click", () => {
+    draft.mode = "v5_frenzy";
+    draft.difficulty = 3;
+    draft.label = "Frenesí de Hambre";
+    if (inDrawer) ctx.refreshDiceDrawer();
+    else ctx.renderActiveView();
+  });
 
   // Ejecutar tirada
   root.querySelector("#dice-form").addEventListener("submit", async (e) => {
@@ -282,7 +315,11 @@ function renderRollerPanel(root, ctx, { inDrawer = false }) {
       is_secret: draft.isSecret,
     };
     if (draft.mode === "v5_pool") {
-      payload.pool = Number(root.querySelector("#d-pool").value) || 1;
+      let basePool = Number(root.querySelector("#d-pool").value) || 1;
+      if (draft.applyWoundPenalty && charAlerts.woundPenalty < 0) {
+        basePool = Math.max(1, basePool + charAlerts.woundPenalty);
+      }
+      payload.pool = basePool;
       payload.hunger = Number(root.querySelector("#d-hunger").value) || 0;
       payload.difficulty = Number(root.querySelector("#d-diff").value) || 0;
     } else if (draft.mode === "v5_rouse") {
@@ -293,7 +330,11 @@ function renderRollerPanel(root, ctx, { inDrawer = false }) {
       payload.pool = Number(root.querySelector("#d-pool").value) || 1;
       payload.difficulty = Number(root.querySelector("#d-diff").value) || 2;
     } else if (draft.mode === "v20_pool") {
-      payload.pool = Number(root.querySelector("#d-pool").value) || 1;
+      let basePool = Number(root.querySelector("#d-pool").value) || 1;
+      if (draft.applyWoundPenalty && charAlerts.woundPenalty < 0) {
+        basePool = Math.max(1, basePool + charAlerts.woundPenalty);
+      }
+      payload.pool = basePool;
       payload.difficulty = Number(root.querySelector("#d-diff").value) || 6;
       payload.auto_successes = Number(root.querySelector("#d-auto").value) || 0;
       payload.specialty = root.querySelector("#d-spec").checked;
@@ -342,6 +383,16 @@ function renderRollerPanel(root, ctx, { inDrawer = false }) {
       const pos = ctx.state.overview.rolls.findIndex((r) => r.id === updated.id);
       if (pos >= 0) ctx.state.overview.rolls[pos] = updated;
       ctx.state.selectedNormalIndices = [];
+      const markWp = root.querySelector("#wp-mark-dmg")?.checked;
+      if (markWp && latestRoll.character_id) {
+        const ch = ctx.state.overview.characters.find((c) => c.id === latestRoll.character_id);
+        if (ch) {
+          const nextSup = Math.min(ch.willpower_max || 6, (ch.willpower_superficial || 0) + 1);
+          const upChar = await ctx.api.patchTrackers(ch.id, { willpower_superficial: nextSup });
+          const cIdx = ctx.state.overview.characters.findIndex((c) => c.id === ch.id);
+          if (cIdx >= 0) ctx.state.overview.characters[cIdx] = upChar;
+        }
+      }
       ctx.showToast("Tirada repetida con Voluntad.", "success");
       if (inDrawer) ctx.refreshDiceDrawer();
       ctx.renderActiveView();
