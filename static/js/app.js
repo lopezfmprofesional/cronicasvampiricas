@@ -47,10 +47,18 @@ export function showToast(message, type = "info") {
   }, 3200);
 }
 
+let modalDirty = false;
+let modalBackdropMouseDown = false;
+
+export function setModalDirty(flag) {
+  modalDirty = Boolean(flag);
+}
+
 export function openModal(title, htmlContent, { onMount } = {}) {
   const backdrop = document.getElementById("modal-backdrop");
   const titleEl = document.getElementById("modal-title");
   const bodyEl = document.getElementById("modal-body");
+  modalDirty = false;
   titleEl.textContent = title;
   bodyEl.innerHTML = htmlContent;
   backdrop.classList.remove("hidden");
@@ -58,9 +66,21 @@ export function openModal(title, htmlContent, { onMount } = {}) {
 }
 
 export function closeModal() {
+  modalDirty = false;
   document.getElementById("modal-backdrop").classList.add("hidden");
   document.getElementById("modal-card").classList.remove("modal-wide");
   document.getElementById("modal-body").innerHTML = "";
+}
+
+export function requestCloseModal() {
+  const backdrop = document.getElementById("modal-backdrop");
+  if (!backdrop || backdrop.classList.contains("hidden")) return;
+  if (modalDirty) {
+    if (!confirm("Tienes cambios sin guardar. ¿Seguro que quieres salir y perder los cambios?")) {
+      return;
+    }
+  }
+  closeModal();
 }
 
 // ---------------------------------------------------------------------------
@@ -298,6 +318,7 @@ async function openNightClockModal() {
         dawn_time: state.overview.chronicle.dawn_time || "06:00",
       };
       renderNightClockPill();
+      modalDirty = false;
       return updated;
     } catch (err) {
       showToast(err.message, "error");
@@ -1160,6 +1181,8 @@ export const ctx = {
   showToast,
   openModal,
   closeModal,
+  requestCloseModal,
+  setModalDirty,
   openDiceDrawer,
   closeDiceDrawer,
   refreshDiceDrawer,
@@ -1261,13 +1284,48 @@ function bindGlobalEvents() {
     navigate("dice");
   });
 
-  document.getElementById("modal-close").addEventListener("click", closeModal);
-  document.getElementById("modal-backdrop").addEventListener("click", (e) => {
-    if (e.target.id === "modal-backdrop") closeModal();
+  const modalBody = document.getElementById("modal-body");
+  const isIgnoredDirtyTarget = (el) => {
+    if (!el) return true;
+    if (el.closest("[data-no-dirty]")) return true;
+    if (el.type === "search") return true;
+    const id = el.id || "";
+    if (id.startsWith("qnpc-") || id.startsWith("gen-") || id === "qr-url-input" || id === "qr-link-chronicle") {
+      return true;
+    }
+    return false;
+  };
+  const markDirtyIfEditable = (ev) => {
+    const el = ev.target;
+    if (!el || isIgnoredDirtyTarget(el)) return;
+    const tag = (el.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select") {
+      modalDirty = true;
+    }
+  };
+  modalBody.addEventListener("input", markDirtyIfEditable);
+  modalBody.addEventListener("change", markDirtyIfEditable);
+  modalBody.addEventListener("click", (ev) => {
+    if (ev.target.closest("#btn-add-disc, [data-dremove], #btn-clear-portrait, [data-wiz-dot], [data-wiz-wp]")) {
+      modalDirty = true;
+    }
   });
+
+  const modalBackdrop = document.getElementById("modal-backdrop");
+  modalBackdrop.addEventListener("mousedown", (e) => {
+    modalBackdropMouseDown = e.target.id === "modal-backdrop";
+  });
+  modalBackdrop.addEventListener("click", (e) => {
+    if (e.target.id === "modal-backdrop" && modalBackdropMouseDown) {
+      requestCloseModal();
+    }
+    modalBackdropMouseDown = false;
+  });
+
+  document.getElementById("modal-close").addEventListener("click", requestCloseModal);
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      closeModal();
+      requestCloseModal();
       document.getElementById("search-results").classList.add("hidden");
       return;
     }

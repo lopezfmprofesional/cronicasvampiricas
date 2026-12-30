@@ -534,6 +534,7 @@ export function openCharacterSheetModal(ctx, characterId) {
       try {
         const updated = await ctx.api.patchTraits(ch.id, { specialties: nextSpecs });
         updateLocalChar(updated);
+        ctx.setModalDirty(false);
         renderContent();
         ctx.showToast("Especialidad añadida.", "success");
       } catch (err) {
@@ -601,6 +602,7 @@ export function openCharacterSheetModal(ctx, characterId) {
       try {
         const updated = await ctx.api.patchTraits(ch.id, { advantages: next });
         updateLocalChar(updated);
+        ctx.setModalDirty(false);
         advDraft = { kind: advDraft.kind, name: "", rating: 1, notes: "" };
         renderContent();
         ctx.showToast(`${name} añadido.`, "success");
@@ -641,6 +643,7 @@ export function openCharacterSheetModal(ctx, characterId) {
       try {
         const updated = await ctx.api.patchTraits(ch.id, { merits_flaws: val });
         updateLocalChar(updated);
+        ctx.setModalDirty(false);
         ctx.showToast("Notas guardadas.", "success");
       } catch (err) {
         ctx.showToast(err.message, "error");
@@ -661,6 +664,7 @@ export function openCharacterSheetModal(ctx, characterId) {
       try {
         const updated = await ctx.api.patchTraits(ch.id, { gear: next });
         updateLocalChar(updated);
+        ctx.setModalDirty(false);
         renderContent();
       } catch (err) {
         ctx.showToast(err.message, "error");
@@ -693,6 +697,7 @@ export function openCharacterSheetModal(ctx, characterId) {
       try {
         const updated = await ctx.api.patchTraits(ch.id, { retainers: next });
         updateLocalChar(updated);
+        ctx.setModalDirty(false);
         renderContent();
       } catch (err) {
         ctx.showToast(err.message, "error");
@@ -765,6 +770,7 @@ export function openCharacterSheetModal(ctx, characterId) {
           xp_log: [...traits.xp_log, { date: today, cost, description: desc }],
         });
         updateLocalChar(updated);
+        ctx.setModalDirty(false);
         renderContent();
         ctx.showToast(`Registrado gasto de ${cost} PX.`, "success");
       } catch (err) {
