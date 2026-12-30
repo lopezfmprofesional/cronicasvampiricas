@@ -2250,3 +2250,35 @@ kbd {
   outline: 1px solid rgba(200, 160, 85, 0.5);
   color: var(--text);
 }
+
+/* Modal de QR Móvil (/mesa) */
+.qr-modal-layout {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+.qr-stage {
+  width: 248px;
+  height: 248px;
+  background: #ffffff;
+  padding: 12px;
+  border-radius: var(--radius);
+  border: 2px solid var(--border-gold);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin: 0 auto;
+}
+.qr-stage svg,
+.qr-stage img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.qr-details {
+  flex: 1;
+  min-width: 240px;
+}

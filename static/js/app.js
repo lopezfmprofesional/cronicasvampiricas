@@ -564,6 +564,128 @@ async function openNightClockModal() {
   });
 }
 
+async function copyTextSafe(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fallback abajo
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function openMobileQrModal() {
+  const cid = state.activeChronicleId;
+  const chronTitle = state.overview?.chronicle?.title || "";
+
+  openModal("Conectar Móvil a /mesa (Código QR)", `<div class="loading-state">Generando código QR local…</div>`, {
+    onMount: async (root) => {
+      let info = null;
+      try {
+        info = await api.getNetworkInfo(cid || "");
+      } catch (err) {
+        root.innerHTML = `<div class="empty-state"><h3>No se pudo obtener la información de red</h3><p>${escapeHtml(err.message)}</p></div>`;
+        return;
+      }
+
+      const baseOrigin = info.lan_ip
+        ? `http://${info.lan_ip}:${info.port}`
+        : `http://127.0.0.1:${info.port}`;
+
+      const bannerHtml = info.lan_accessible
+        ? `<div class="outcome-banner success" style="margin-bottom:14px;font-size:0.84rem">
+             ✓ <strong>Servidor accesible en red local</strong> (escuchando en <span class="mono">${escapeHtml(info.listening_host)}:${info.port}</span>).
+             Conecta el móvil a la misma Wi-Fi y escanea el código para abrir <strong>/mesa</strong>.
+           </div>`
+        : `<div class="outcome-banner bestial_failure" style="margin-bottom:14px;font-size:0.84rem">
+             ⚠ <strong>Ahora mismo el servidor solo escucha en este PC (<span class="mono">127.0.0.1</span>).</strong><br />
+             Para que los móviles entren por Wi-Fi, cierra esta ventana y arranca la app con <strong><span class="mono">iniciar_red.bat</span></strong> (Windows) o <strong><span class="mono">./iniciar_red.sh</span></strong> (Linux).
+           </div>`;
+
+      root.innerHTML = `
+        ${bannerHtml}
+        <div class="qr-modal-layout">
+          <div class="qr-stage" id="qr-stage">${info.qr_svg}</div>
+          <div class="qr-details">
+            <p class="soft" style="font-size:0.85rem;margin-bottom:10px">
+              Los jugadores entran en modo <strong>solo lectura + tiradas de dados + susurros privados</strong>, sin ver tus notas secretas.
+            </p>
+            ${cid ? `
+              <label class="checkbox-row" style="margin-bottom:10px">
+                <input type="checkbox" id="qr-link-chronicle" checked />
+                <span>Vincular directamente a <strong>${escapeHtml(chronTitle || `Crónica #${cid}`)}</strong></span>
+              </label>` : ""}
+            <div class="field" style="margin-bottom:10px">
+              <label for="qr-url-input">URL para el móvil (puedes cambiarla por Tailscale o túnel HTTPS)</label>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <input id="qr-url-input" class="mono" style="flex:1;min-width:210px" value="${escapeHtml(info.mesa_url)}" />
+                <button type="button" class="btn btn-sm btn-gold" id="qr-update-btn">↻ Actualizar QR</button>
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+              <button type="button" class="btn btn-sm btn-crimson" id="qr-copy-btn">📋 Copiar enlace</button>
+              <button type="button" class="btn btn-sm" id="qr-open-btn">🖥 Abrir /mesa</button>
+            </div>
+            <p class="muted" style="font-size:0.75rem;margin-top:12px">
+              Panel del Narrador en este PC: <span class="mono">${escapeHtml(info.local_url)}</span>
+              ${info.lan_ip ? ` · IP local detectada: <span class="mono">${escapeHtml(info.lan_ip)}</span>` : ""}
+            </p>
+          </div>
+        </div>`;
+
+      const stage = root.querySelector("#qr-stage");
+      const urlInput = root.querySelector("#qr-url-input");
+      const chronCheck = root.querySelector("#qr-link-chronicle");
+
+      const updateQr = (newUrl) => {
+        const clean = String(newUrl || "").trim();
+        if (!clean) {
+          showToast("Introduce una URL válida para generar el QR.", "error");
+          return;
+        }
+        stage.innerHTML = `<img src="${escapeHtml(api.qrSvgUrl(clean))}" alt="Código QR para ${escapeHtml(clean)}" />`;
+      };
+
+      chronCheck?.addEventListener("change", () => {
+        const nextUrl = chronCheck.checked && cid ? `${baseOrigin}/mesa?chronicle=${cid}` : `${baseOrigin}/mesa`;
+        urlInput.value = nextUrl;
+        updateQr(nextUrl);
+      });
+
+      root.querySelector("#qr-update-btn")?.addEventListener("click", () => updateQr(urlInput.value));
+      urlInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          updateQr(urlInput.value);
+        }
+      });
+
+      root.querySelector("#qr-copy-btn")?.addEventListener("click", async () => {
+        const ok = await copyTextSafe(urlInput.value.trim());
+        showToast(ok ? "Enlace copiado al portapapeles." : "No se pudo copiar automáticamente; selecciona el enlace manual.", ok ? "success" : "info");
+      });
+
+      root.querySelector("#qr-open-btn")?.addEventListener("click", () => {
+        window.open(urlInput.value.trim() || "/mesa", "_blank");
+      });
+    },
+  });
+}
+
 export function renderActiveView() {
   const container = document.getElementById("view-container");
   if (!state.overview) {
@@ -1008,6 +1130,8 @@ function bindGlobalEvents() {
     const cid = state.activeChronicleId;
     window.open(cid ? `/mesa?chronicle=${cid}` : "/mesa", "_blank");
   });
+
+  document.getElementById("btn-open-qr")?.addEventListener("click", openMobileQrModal);
 
   document.getElementById("btn-open-reference").addEventListener("click", () => {
     navigate("reference");

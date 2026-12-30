@@ -865,6 +865,77 @@ class TestDatabaseAndAPI(unittest.TestCase):
         self.assertEqual(clk2["night_time"], clk2["astronomy"]["effective_dusk"])
         self.assertEqual(clk2["dawn_time"], clk2["astronomy"]["effective_dawn"])
 
+    def test_network_info_and_qr_endpoints(self):
+        st, _, info = self._req("GET", "/api/network-info?chronicle=1")
+        self.assertEqual(st, 200)
+        self.assertEqual(info["port"], self.port)
+        self.assertIn("/mesa?chronicle=1", info["mesa_url"])
+        self.assertIn("<svg", info["qr_svg"])
+        self.assertIn("</svg>", info["qr_svg"])
+        self.assertFalse(info["lan_accessible"])  # servidor de test escucha en 127.0.0.1
+
+        with urllib.request.urlopen(
+            f"{self.base_url}/api/qr.svg?text=http%3A%2F%2F192.168.1.42%3A8765%2Fmesa",
+            timeout=5,
+        ) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn("image/svg+xml", resp.headers.get("Content-Type", "").lower())
+            svg = resp.read().decode("utf-8")
+            self.assertIn("<svg", svg)
+            self.assertIn("<path", svg)
+
+        st, _, err = self._req("GET", "/api/qr.svg")
+        self.assertEqual(st, 400)
+        self.assertIn("error", err)
+
+
+class TestQRCode(unittest.TestCase):
+    def test_rs_syndrome_zero(self):
+        from backend import qrcode_svg
+
+        data = [32, 91, 11, 120, 209, 114, 220, 77, 67, 64, 236, 17, 236, 17, 236, 17]
+        ec = qrcode_svg.rs_encode(data, 10)
+        self.assertEqual(len(ec), 10)
+        codeword = data + ec
+        for i in range(10):
+            root = qrcode_svg._GF_EXP[i]
+            self.assertEqual(qrcode_svg.gf_eval_poly(codeword, root), 0)
+
+    def test_qr_matrix_structure_and_svg(self):
+        from backend import qrcode_svg
+
+        for text, expected_min_ver in [
+            ("http://a:1/m", 1),
+            ("http://192.168.1.42:8765/mesa?chronicle=1", 3),
+            ("https://ejemplo-muy-largo.local/" + "x" * 160, 9),
+        ]:
+            m = qrcode_svg.build_qr_matrix(text)
+            size = len(m)
+            self.assertEqual(size, len(m[0]))
+            self.assertEqual((size - 17) % 4, 0)
+            ver = (size - 17) // 4
+            self.assertGreaterEqual(ver, expected_min_ver)
+            # Dark module fijo en (4*v + 9, 8)
+            self.assertTrue(m[4 * ver + 9][8])
+            # 3 Finder patterns 7x7 (centro 3x3 oscuro y anillo exterior oscuro)
+            for top, left in ((0, 0), (0, size - 7), (size - 7, 0)):
+                for k in range(7):
+                    self.assertTrue(m[top][left + k])
+                    self.assertTrue(m[top + 6][left + k])
+                    self.assertTrue(m[top + k][left])
+                    self.assertTrue(m[top + k][left + 6])
+                for dr in range(2, 5):
+                    for dc in range(2, 5):
+                        self.assertTrue(m[top + dr][left + dc])
+            svg = qrcode_svg.generate_qr_svg(text)
+            self.assertTrue(svg.startswith("<svg "))
+            self.assertTrue(svg.endswith("</svg>"))
+
+        with self.assertRaises(ValueError):
+            qrcode_svg.generate_qr_svg("")
+        with self.assertRaises(ValueError):
+            qrcode_svg.generate_qr_svg("x" * 300)
+
 
 class TestAstronomy(unittest.TestCase):
     def test_twilight_ordering_and_seasons(self):

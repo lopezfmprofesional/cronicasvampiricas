@@ -5,35 +5,13 @@ from __future__ import annotations
 
 import argparse
 import os
-import socket
 import sys
 import threading
 import webbrowser
 from pathlib import Path
 
 from backend import db
-from backend.server import create_server
-
-
-def _detect_lan_ip() -> str | None:
-    """Detecta la IPv4 local de la red (LAN/Wi-Fi) sin enviar tráfico real."""
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        sock.connect(("10.255.255.255", 1))
-        ip = sock.getsockname()[0]
-        if ip and not ip.startswith("127."):
-            return ip
-    except OSError:
-        pass
-    finally:
-        sock.close()
-    try:
-        ip = socket.gethostbyname(socket.gethostname())
-        if ip and not ip.startswith("127."):
-            return ip
-    except OSError:
-        pass
-    return None
+from backend.server import create_server, detect_lan_ip
 
 
 def _open_browser_safe(url: str) -> None:
@@ -83,7 +61,7 @@ def main() -> None:
     actual_host, actual_port = server.server_address[:2]
     is_wildcard = actual_host in ("0.0.0.0", "::", "")
     browser_url = f"http://127.0.0.1:{actual_port}/" if is_wildcard else f"http://{actual_host}:{actual_port}/"
-    lan_ip = _detect_lan_ip() if is_wildcard else None
+    lan_ip = detect_lan_ip() if is_wildcard else None
 
     print("=" * 62)
     print("  Seguidor de Campaña — Vampiro: la Mascarada (V5 / V20)")

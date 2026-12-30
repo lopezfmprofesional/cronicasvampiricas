@@ -8,6 +8,7 @@ import mimetypes
 import queue
 import re
 import secrets
+import socket
 import threading
 import time
 from http import HTTPStatus
@@ -16,7 +17,28 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import astronomy, db, dice
+from . import astronomy, db, dice, qrcode_svg
+
+
+def detect_lan_ip() -> str | None:
+    """Detecta la IPv4 local de la red (LAN/Wi-Fi) sin enviar tráfico real."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.connect(("10.255.255.255", 1))
+        ip = sock.getsockname()[0]
+        if ip and not ip.startswith("127."):
+            return ip
+    except OSError:
+        pass
+    finally:
+        sock.close()
+    try:
+        ip = socket.gethostbyname(socket.gethostname())
+        if ip and not ip.startswith("127."):
+            return ip
+    except OSError:
+        pass
+    return None
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
@@ -324,6 +346,46 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
         try:
             if path == "/api/health":
                 self._send_json({"status": "ok"})
+                return
+
+            if path == "/api/network-info":
+                qs = parse_qs(parsed.query)
+                raw_cid = qs.get("chronicle", [""])[0].strip()
+                host, port = self.server.server_address[:2]
+                lan_accessible = host in ("0.0.0.0", "::", "") or (not host.startswith("127.") and host != "localhost")
+                lan_ip = detect_lan_ip()
+                display_host = lan_ip or ("127.0.0.1" if host in ("0.0.0.0", "::", "") else host)
+                mesa_path = f"/mesa?chronicle={raw_cid}" if raw_cid.isdigit() else "/mesa"
+                mesa_url = f"http://{display_host}:{port}{mesa_path}"
+                local_url = f"http://127.0.0.1:{port}/"
+                qr_svg = qrcode_svg.generate_qr_svg(mesa_url)
+                self._send_json(
+                    {
+                        "listening_host": host,
+                        "port": port,
+                        "lan_accessible": lan_accessible,
+                        "lan_ip": lan_ip,
+                        "local_url": local_url,
+                        "mesa_url": mesa_url,
+                        "qr_svg": qr_svg,
+                    }
+                )
+                return
+
+            if path == "/api/qr.svg":
+                qs = parse_qs(parsed.query)
+                text = qs.get("text", [""])[0].strip()
+                try:
+                    svg_data = qrcode_svg.generate_qr_svg(text).encode("utf-8")
+                except ValueError as exc:
+                    self._send_error_json(str(exc), HTTPStatus.BAD_REQUEST)
+                    return
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
+                self.send_header("Content-Length", str(len(svg_data)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(svg_data)
                 return
 
             if path == "/api/astronomy":

@@ -156,4 +156,11 @@ export const api = {
     request("/api/templates", { method: "POST", body: payload }),
   deleteTemplate: (id) =>
     request(`/api/templates/${id}`, { method: "DELETE" }),
+
+  // Red local y código QR para móviles (/mesa)
+  getNetworkInfo: (chronicleId = "") =>
+    request(chronicleId
+      ? `/api/network-info?chronicle=${encodeURIComponent(chronicleId)}`
+      : "/api/network-info"),
+  qrSvgUrl: (text) => `/api/qr.svg?text=${encodeURIComponent(text)}`,
 };
