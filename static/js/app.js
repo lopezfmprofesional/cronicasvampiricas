@@ -135,6 +135,8 @@ export async function selectChronicle(chronicleId) {
   state.diceDraft.difficulty = edition === "V5" ? 3 : 6;
   state.selectedRollId = null;
   state.selectedNormalIndices = [];
+  const drawerSub = document.getElementById("drawer-edition-sub");
+  if (drawerSub) drawerSub.textContent = `Reglas ${editionLabel(edition)}`;
   renderChronicleSelector();
   renderActiveView();
   if (state.diceDrawerOpen) refreshDiceDrawer();

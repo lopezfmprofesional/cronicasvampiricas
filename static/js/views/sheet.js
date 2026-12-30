@@ -514,7 +514,7 @@ export function openCharacterSheetModal(ctx, characterId) {
         updateLocalChar(updated);
         renderContent();
         ctx.renderActiveView();
-        ctx.showToast(`${edition === "VDA20" ? "Camino" : "Senda"} actualizado: ${chosen}`, "success");
+        ctx.showToast(`${edition === "VDA20" ? "Camino actualizado" : "Senda actualizada"}: ${chosen}`, "success");
       } catch (err) {
         ctx.showToast(err.message, "error");
       }

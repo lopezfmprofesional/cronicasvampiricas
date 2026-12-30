@@ -115,7 +115,7 @@ function renderTable(data) {
           <article class="handout-card">
             <h3>${escapeHtml(h.title)}</h3>
             ${h.image_url ? `<img src="${escapeHtml(h.image_url)}" alt="${escapeHtml(h.title)}" style="max-width:100%;max-height:260px;object-fit:contain;border-radius:6px;margin:8px 0" />` : ""}
-            <div style="white-space:pre-line;font-size:0.94rem;font-family:var(--font-serif)">${escapeHtml(h.content)}</div>
+            <div style="white-space:pre-line;font-size:0.94rem;font-family:var(--font-serif)">${escapeHtml(h.content).replace(/\[\[([^\]]+)\]\]/g, `<strong class="text-gold">$1</strong>`)}</div>
           </article>`).join("")}
       </div>
     </section>` : "";
@@ -224,7 +224,7 @@ function renderTable(data) {
     <section class="card card-crimson mesa-span-2">
       <div class="card-header">
         <h2>Escena actual</h2>
-        ${activeScene ? `<span class="badge badge-gold">Sesión ${activeScene.session_number} · ${escapeHtml(activeScene.scene_type)}</span>` : ""}
+        ${activeScene ? `<span class="badge badge-gold">Partida ${activeScene.session_number} · ${escapeHtml(activeScene.scene_type)}</span>` : ""}
       </div>
       ${activeScene ? `
         <h3 style="font-size:1.35rem;color:var(--gold)">${escapeHtml(activeScene.title)}</h3>
