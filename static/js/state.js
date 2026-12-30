@@ -68,6 +68,12 @@ export function getRolls({ includeHidden = false } = {}) {
   return list.filter((r) => !r.is_secret);
 }
 
+export function getStories({ includeHidden = false } = {}) {
+  const list = state.overview?.stories || [];
+  if (includeHidden || !state.hideSecrets) return list;
+  return list.filter((st) => !st.is_secret);
+}
+
 export function getSessions({ includeHidden = false } = {}) {
   const list = state.overview?.sessions || [];
   if (includeHidden || !state.hideSecrets) return list;

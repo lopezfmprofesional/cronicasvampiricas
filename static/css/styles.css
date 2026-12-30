@@ -2174,29 +2174,50 @@ kbd {
   padding: 0 4px;
 }
 
-.partida-card {
-  border-color: rgba(200, 160, 85, 0.34);
-  background: linear-gradient(180deg, rgba(28, 22, 34, 0.96) 0%, rgba(16, 13, 21, 0.98) 100%);
+.story-card {
+  border-color: rgba(225, 29, 72, 0.45);
+  background: linear-gradient(180deg, rgba(30, 18, 28, 0.96) 0%, rgba(16, 12, 20, 0.98) 100%);
 }
-.partida-header {
+.story-header,
+.session-card-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
 }
-.partida-title {
+.story-title {
   font-family: var(--font-serif);
-  font-size: 1.2rem;
-  color: var(--gold);
+  font-size: 1.32rem;
+  color: #fda4af;
   margin: 2px 0 0;
 }
-.partida-scenes {
+.story-sessions {
   margin-top: 14px;
   padding-top: 12px;
   padding-left: 14px;
   border-top: 1px solid var(--border);
-  border-left: 3px solid rgba(225, 29, 72, 0.45);
+  border-left: 3px solid rgba(200, 160, 85, 0.55);
+}
+.session-card,
+.partida-card {
+  border-color: rgba(200, 160, 85, 0.34);
+  background: linear-gradient(180deg, rgba(28, 22, 34, 0.96) 0%, rgba(16, 13, 21, 0.98) 100%);
+}
+.session-card-title,
+.partida-title {
+  font-family: var(--font-serif);
+  font-size: 1.12rem;
+  color: var(--gold);
+  margin: 2px 0 0;
+}
+.session-scenes,
+.partida-scenes {
+  margin-top: 12px;
+  padding-top: 10px;
+  padding-left: 14px;
+  border-top: 1px solid var(--border);
+  border-left: 3px solid rgba(225, 29, 72, 0.42);
 }
 .partida-scenes-label {
   display: flex;

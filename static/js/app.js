@@ -1007,13 +1007,24 @@ function handleGlobalSearch(query) {
       });
     }
   }
+  for (const st of (state.overview.stories || []).filter((x) => !state.hideSecrets || !x.is_secret)) {
+    const hay = `${st.title} ${st.synopsis} ${st.themes}`.toLowerCase();
+    if (hay.includes(q)) {
+      hits.push({
+        label: st.title,
+        sub: `Partida ${st.story_number} · ${st.status || "En curso"}`,
+        kind: "Partida",
+        action: () => navigate("scenes"),
+      });
+    }
+  }
   for (const sess of (state.overview.sessions || []).filter((x) => !state.hideSecrets || !x.is_secret)) {
     const hay = `${sess.title} ${sess.recap} ${sess.highlights} ${sess.in_game_date}`.toLowerCase();
     if (hay.includes(q)) {
       hits.push({
         label: sess.title,
-        sub: `Partida ${sess.session_number}${sess.in_game_date ? ` · ${sess.in_game_date}` : ""}`,
-        kind: "Partida",
+        sub: `Sesión ${sess.session_number}${sess.in_game_date ? ` · ${sess.in_game_date}` : ""}`,
+        kind: "Sesión",
         action: () => navigate("scenes"),
       });
     }
@@ -1023,7 +1034,7 @@ function handleGlobalSearch(query) {
     if (hay.includes(q)) {
       hits.push({
         label: s.title,
-        sub: `Partida ${s.session_number} · ${s.location || ""}`,
+        sub: `Sesión ${s.session_number} · ${s.location || ""}`,
         kind: "Escena",
         action: () => navigate("scenes"),
       });

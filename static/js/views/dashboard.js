@@ -101,7 +101,7 @@ export function renderDashboard(container, ctx) {
       <div>
         <div class="badges" style="margin-bottom:6px">
           <span class="edition-badge ${editionBadgeClass(edition)}">${editionLabel(edition)}</span>
-          <span class="badge badge-gold">Partida actual #${chronicle.current_session || 1}</span>
+          <span class="badge badge-gold">Sesión actual #${chronicle.current_session || 1}</span>
           ${ctx.state.hideSecrets ? `<span class="badge badge-emerald">Modo Pantalla activo</span>` : ""}
         </div>
         <h1>${escapeHtml(chronicle.title)}</h1>
@@ -109,7 +109,7 @@ export function renderDashboard(container, ctx) {
         <p class="soft" style="font-size:0.9rem;margin-top:6px">${escapeHtml(chronicle.synopsis || "Pulsa 'Editar' arriba para añadir la sinopsis y los principios de tu crónica.")}</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
           <button class="btn btn-sm btn-crimson" data-open-dice="1">⚄ Lanzar dados</button>
-          <button class="btn btn-sm" data-go="scenes">❖ Ver partidas y escenas</button>
+          <button class="btn btn-sm" data-go="scenes">❖ Partidas y Sesiones</button>
           <button class="btn btn-sm" data-go="relations">☍ Mapa de relaciones</button>
         </div>
       </div>
@@ -144,7 +144,7 @@ export function renderDashboard(container, ctx) {
           ${activeScene ? `
             <div class="badges" style="margin-bottom:6px">
               <span class="badge ${statusBadgeClass(activeScene.status)}">${escapeHtml(activeScene.status)}</span>
-              <span class="badge badge-gold">Partida ${activeScene.session_number}</span>
+              <span class="badge badge-gold">Sesión ${activeScene.session_number}</span>
               <span class="badge">${escapeHtml(activeScene.scene_type)}</span>
               ${activeScene.is_secret ? `<span class="badge badge-secret">Secreto</span>` : ""}
             </div>

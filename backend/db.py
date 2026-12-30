@@ -249,9 +249,26 @@ CREATE TABLE IF NOT EXISTS dice_rolls (
     FOREIGN KEY (scene_id) REFERENCES scenes(id) ON DELETE SET NULL
 );
 
+CREATE TABLE IF NOT EXISTS stories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chronicle_id INTEGER NOT NULL,
+    story_number INTEGER NOT NULL DEFAULT 1,
+    title TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'En curso',
+    synopsis TEXT NOT NULL DEFAULT '',
+    themes TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    is_secret INTEGER NOT NULL DEFAULT 0,
+    secret_notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS sessions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     chronicle_id INTEGER NOT NULL,
+    story_id INTEGER,
     session_number INTEGER NOT NULL DEFAULT 1,
     title TEXT NOT NULL,
     play_date TEXT NOT NULL DEFAULT '',
@@ -265,7 +282,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     secret_notes TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE
+    FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE,
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE SET NULL
 );
 
 CREATE TABLE IF NOT EXISTS domains (
@@ -383,6 +401,7 @@ CREATE INDEX IF NOT EXISTS idx_keypoints_chronicle ON key_points(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_clocks_chronicle ON clocks(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_relationships_chronicle ON relationships(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_rolls_chronicle ON dice_rolls(chronicle_id);
+CREATE INDEX IF NOT EXISTS idx_stories_chronicle ON stories(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_chronicle ON sessions(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_domains_chronicle ON domains(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_combat_chronicle ON combat_entries(chronicle_id);
@@ -438,6 +457,12 @@ def serialize_roll(row: sqlite3.Row) -> dict[str, Any]:
     data = dict(row)
     data["is_secret"] = bool(data["is_secret"])
     data["result"] = _parse_json(data.pop("result_json", "{}"), {})
+    return data
+
+
+def serialize_story(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    data["is_secret"] = bool(data["is_secret"])
     return data
 
 
@@ -608,16 +633,50 @@ def _migrate_db(conn: sqlite3.Connection) -> None:
     if kp_cols and "boon_status" not in kp_cols:
         conn.execute("ALTER TABLE key_points ADD COLUMN boon_status TEXT NOT NULL DEFAULT 'Pendiente'")
 
-    # Jerarquía Crónica -> Partidas (sessions) -> Escenas (scenes.session_id)
+    # Jerarquía Crónica -> Partida (stories) -> Sesión (sessions) -> Escenas (scenes)
+    tables = {
+        r[0]
+        for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+    }
+    sess_cols = _table_columns(conn, "sessions") if "sessions" in tables else set()
+    migrated_story_col = False
+    if sess_cols and "story_id" not in sess_cols:
+        conn.execute("ALTER TABLE sessions ADD COLUMN story_id INTEGER REFERENCES stories(id) ON DELETE SET NULL")
+        migrated_story_col = True
+    if sess_cols:
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_story ON sessions(story_id)")
+        if migrated_story_col and "stories" in tables:
+            orphan_chrons = conn.execute(
+                """
+                SELECT DISTINCT chronicle_id FROM sessions
+                WHERE story_id IS NULL
+                """
+            ).fetchall()
+            now_mig = _now_iso()
+            for r in orphan_chrons:
+                cid = int(r[0])
+                has_story = conn.execute("SELECT 1 FROM stories WHERE chronicle_id = ? LIMIT 1", (cid,)).fetchone()
+                if has_story:
+                    continue
+                st_cur = conn.execute(
+                    """
+                    INSERT INTO stories (
+                        chronicle_id, story_number, title, status, synopsis, themes,
+                        notes, is_secret, secret_notes, created_at, updated_at
+                    ) VALUES (?, 1, 'Partida 1', 'En curso', '', '', '', 0, '', ?, ?)
+                    """,
+                    (cid, now_mig, now_mig),
+                )
+                conn.execute(
+                    "UPDATE sessions SET story_id = ? WHERE chronicle_id = ? AND story_id IS NULL",
+                    (st_cur.lastrowid, cid),
+                )
+
     scene_cols = _table_columns(conn, "scenes")
     if scene_cols and "session_id" not in scene_cols:
         conn.execute("ALTER TABLE scenes ADD COLUMN session_id INTEGER REFERENCES sessions(id) ON DELETE SET NULL")
     if scene_cols:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_scenes_session ON scenes(session_id)")
-        tables = {
-            r[0]
-            for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
-        }
         if "sessions" in tables:
             conn.execute(
                 """
@@ -1097,17 +1156,41 @@ def _seed_demo_chronicle(conn: sqlite3.Connection) -> None:
     soren = char_ids["Soren 'El Alquimista'"]
     marcos = char_ids["Sheriff Marcos Serrano"]
 
-    # Partidas (sessions) creadas antes de escenas para vincular session_id
-    s1_cur = conn.execute(
+    # Partida (story) y Sesiones (sessions) creadas antes de escenas
+    st1_cur = conn.execute(
         """
-        INSERT INTO sessions (
-            chronicle_id, session_number, title, play_date, in_game_date,
-            recap, highlights, next_hooks, xp_awarded, xp_notes,
-            is_secret, secret_notes, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO stories (
+            chronicle_id, story_number, title, status, synopsis, themes,
+            notes, is_secret, secret_notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             cid,
+            1,
+            "Sangre en el Retiro",
+            "En curso",
+            "La coterie intenta contener la brecha de la galería y encontrar al Sheriff Serrano antes de que la Segunda Inquisición asalte el Retiro.",
+            "Intriga urbana, paranoia, preservación de la Mascarada",
+            "",
+            0,
+            "El Códice de San Isidro es la verdadera causa de la redada.",
+            now,
+            now,
+        ),
+    )
+    story1_id = st1_cur.lastrowid
+
+    s1_cur = conn.execute(
+        """
+        INSERT INTO sessions (
+            chronicle_id, story_id, session_number, title, play_date, in_game_date,
+            recap, highlights, next_hooks, xp_awarded, xp_notes,
+            is_secret, secret_notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            cid,
+            story1_id,
             1,
             "Cenizas en la Galería",
             "2026-12-20",
@@ -1128,13 +1211,14 @@ def _seed_demo_chronicle(conn: sqlite3.Connection) -> None:
     s2_cur = conn.execute(
         """
         INSERT INTO sessions (
-            chronicle_id, session_number, title, play_date, in_game_date,
+            chronicle_id, story_id, session_number, title, play_date, in_game_date,
             recap, highlights, next_hooks, xp_awarded, xp_notes,
             is_secret, secret_notes, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             cid,
+            story1_id,
             2,
             "Audiencia en el Elíseo",
             "2026-12-27",
@@ -1643,6 +1727,13 @@ def get_overview(db_path: Path | str, chronicle_id: int) -> dict[str, Any] | Non
                 (chronicle_id,),
             ).fetchall()
         ]
+        stories = [
+            serialize_story(r)
+            for r in conn.execute(
+                "SELECT * FROM stories WHERE chronicle_id = ? ORDER BY story_number DESC, id DESC",
+                (chronicle_id,),
+            ).fetchall()
+        ]
         sessions = [
             serialize_session(r)
             for r in conn.execute(
@@ -1700,6 +1791,7 @@ def get_overview(db_path: Path | str, chronicle_id: int) -> dict[str, Any] | Non
             "clocks": clocks,
             "relationships": relationships,
             "rolls": rolls,
+            "stories": stories,
             "sessions": sessions,
             "domains": domains,
             "combat_entries": combat_entries,
@@ -1752,6 +1844,7 @@ def get_public_table_view(
         if not r.get("is_secret") and r["source_id"] in visible_char_ids and r["target_id"] in visible_char_ids
     ]
     visible_rolls = [_strip_secret(rl) for rl in overview["rolls"] if not rl.get("is_secret")][:20]
+    visible_stories = [_strip_secret(st) for st in overview.get("stories", []) if not st.get("is_secret")]
     visible_domains = [_strip_secret(d) for d in overview["domains"] if not d.get("is_secret")]
     visible_pins = [_strip_secret(p) for p in overview["map_pins"] if not p.get("is_secret")]
     handouts = [
@@ -1779,6 +1872,7 @@ def get_public_table_view(
         "clocks": visible_clocks,
         "relationships": visible_rels,
         "rolls": visible_rolls,
+        "stories": visible_stories,
         "domains": visible_domains,
         "map_pins": visible_pins,
         "handouts": handouts,
@@ -2952,24 +3046,54 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
             if old_id is not None:
                 char_map[int(old_id)] = c_cur.lastrowid
 
-        # Importar Partidas (sessions) antes de escenas para remapear scenes.session_id
+        # Importar Partidas (stories) -> Sesiones (sessions) -> Escenas (scenes)
+        story_map: dict[int, int] = {}
+        for st_item in bundle.get("stories", []):
+            old_stid = st_item.get("id")
+            st_cur = conn.execute(
+                """
+                INSERT INTO stories (
+                    chronicle_id, story_number, title, status, synopsis, themes,
+                    notes, is_secret, secret_notes, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    new_cid,
+                    max(1, _to_int(st_item.get("story_number"), 1)),
+                    str(st_item.get("title", "Partida")).strip() or "Partida",
+                    str(st_item.get("status", "En curso")).strip() or "En curso",
+                    str(st_item.get("synopsis", "")),
+                    str(st_item.get("themes", "")),
+                    str(st_item.get("notes", "")),
+                    _to_bool(st_item.get("is_secret", False)),
+                    str(st_item.get("secret_notes", "")),
+                    now,
+                    now,
+                ),
+            )
+            if old_stid is not None:
+                story_map[int(old_stid)] = st_cur.lastrowid
+
         session_map: dict[int, int] = {}
         session_num_map: dict[int, int] = {}
         for sess in bundle.get("sessions", []):
             old_sess_id = sess.get("id")
+            old_stid = sess.get("story_id")
+            mapped_stid = story_map.get(int(old_stid)) if old_stid is not None else None
             snum = max(1, _to_int(sess.get("session_number"), 1))
             se_cur = conn.execute(
                 """
                 INSERT INTO sessions (
-                    chronicle_id, session_number, title, play_date, in_game_date,
+                    chronicle_id, story_id, session_number, title, play_date, in_game_date,
                     recap, highlights, next_hooks, xp_awarded, xp_notes,
                     is_secret, secret_notes, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     new_cid,
+                    mapped_stid,
                     snum,
-                    str(sess.get("title", "Partida")).strip() or "Partida",
+                    str(sess.get("title", "Sesión")).strip() or "Sesión",
                     str(sess.get("play_date", "")),
                     str(sess.get("in_game_date", "")),
                     str(sess.get("recap", "")),
@@ -3244,6 +3368,92 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
 
 
 # ---------------------------------------------------------------------------
+# Partidas (stories) — Crónica -> Partida -> Sesión -> Escenas
+# ---------------------------------------------------------------------------
+
+
+def create_story(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    title = str(payload.get("title", "")).strip()
+    if not title:
+        raise ValueError("El título de la partida es obligatorio.")
+    now = _now_iso()
+    with get_connection(db_path) as conn:
+        if not conn.execute("SELECT 1 FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone():
+            raise LookupError("Crónica no encontrada.")
+        cur = conn.execute(
+            """
+            INSERT INTO stories (
+                chronicle_id, story_number, title, status, synopsis, themes,
+                notes, is_secret, secret_notes, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                chronicle_id,
+                max(1, _to_int(payload.get("story_number"), 1)),
+                title,
+                str(payload.get("status", "En curso")).strip() or "En curso",
+                str(payload.get("synopsis", "")).strip(),
+                str(payload.get("themes", "")).strip(),
+                str(payload.get("notes", "")).strip(),
+                _to_bool(payload.get("is_secret", False)),
+                str(payload.get("secret_notes", "")).strip(),
+                now,
+                now,
+            ),
+        )
+        _touch_chronicle(conn, chronicle_id)
+        row = conn.execute("SELECT * FROM stories WHERE id = ?", (cur.lastrowid,)).fetchone()
+        conn.commit()
+        return serialize_story(row)
+
+
+def update_story(db_path: Path | str, story_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT * FROM stories WHERE id = ?", (story_id,)).fetchone()
+        if not existing:
+            return None
+        title = str(payload.get("title", existing["title"])).strip()
+        if not title:
+            raise ValueError("El título de la partida es obligatorio.")
+        now = _now_iso()
+        conn.execute(
+            """
+            UPDATE stories
+            SET story_number = ?, title = ?, status = ?, synopsis = ?, themes = ?,
+                notes = ?, is_secret = ?, secret_notes = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                max(1, _to_int(payload.get("story_number"), existing["story_number"])),
+                title,
+                str(payload.get("status", existing["status"])).strip() or "En curso",
+                str(payload.get("synopsis", existing["synopsis"])).strip(),
+                str(payload.get("themes", existing["themes"])).strip(),
+                str(payload.get("notes", existing["notes"])).strip(),
+                _to_bool(payload["is_secret"]) if "is_secret" in payload else existing["is_secret"],
+                str(payload.get("secret_notes", existing["secret_notes"])).strip(),
+                now,
+                story_id,
+            ),
+        )
+        _touch_chronicle(conn, existing["chronicle_id"])
+        row = conn.execute("SELECT * FROM stories WHERE id = ?", (story_id,)).fetchone()
+        conn.commit()
+        return serialize_story(row)
+
+
+def delete_story(db_path: Path | str, story_id: int) -> bool:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT chronicle_id FROM stories WHERE id = ?", (story_id,)).fetchone()
+        if not row:
+            return False
+        conn.execute("DELETE FROM stories WHERE id = ?", (story_id,))
+        _touch_chronicle(conn, row["chronicle_id"])
+        conn.commit()
+        return True
+
+
+# ---------------------------------------------------------------------------
 # Diario de Sesiones y PX
 # ---------------------------------------------------------------------------
 
@@ -3256,16 +3466,26 @@ def create_session(db_path: Path | str, chronicle_id: int, payload: dict[str, An
     with get_connection(db_path) as conn:
         if not conn.execute("SELECT 1 FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone():
             raise LookupError("Crónica no encontrada.")
+        raw_story_id = payload.get("story_id")
+        story_id = _to_int(raw_story_id, 0) or None if raw_story_id not in (None, "") else None
+        if story_id is not None:
+            st_ok = conn.execute(
+                "SELECT 1 FROM stories WHERE id = ? AND chronicle_id = ?",
+                (story_id, chronicle_id),
+            ).fetchone()
+            if not st_ok:
+                story_id = None
         cur = conn.execute(
             """
             INSERT INTO sessions (
-                chronicle_id, session_number, title, play_date, in_game_date,
+                chronicle_id, story_id, session_number, title, play_date, in_game_date,
                 recap, highlights, next_hooks, xp_awarded, xp_notes,
                 is_secret, secret_notes, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 chronicle_id,
+                story_id,
                 max(1, _to_int(payload.get("session_number"), 1)),
                 title,
                 str(payload.get("play_date", "")).strip(),
@@ -3295,17 +3515,31 @@ def update_session(db_path: Path | str, session_id: int, payload: dict[str, Any]
         title = str(payload.get("title", existing["title"])).strip()
         if not title:
             raise ValueError("El título de la sesión es obligatorio.")
+        if "story_id" in payload:
+            raw_stid = payload.get("story_id")
+            if raw_stid in (None, "", 0, "0"):
+                story_id = None
+            else:
+                cand_stid = _to_int(raw_stid, 0) or None
+                st_ok = conn.execute(
+                    "SELECT 1 FROM stories WHERE id = ? AND chronicle_id = ?",
+                    (cand_stid, existing["chronicle_id"]),
+                ).fetchone()
+                story_id = cand_stid if st_ok else None
+        else:
+            story_id = existing["story_id"]
         now = _now_iso()
         new_session_num = max(1, _to_int(payload.get("session_number"), existing["session_number"]))
         conn.execute(
             """
             UPDATE sessions
-            SET session_number = ?, title = ?, play_date = ?, in_game_date = ?,
+            SET story_id = ?, session_number = ?, title = ?, play_date = ?, in_game_date = ?,
                 recap = ?, highlights = ?, next_hooks = ?, xp_awarded = ?,
                 xp_notes = ?, is_secret = ?, secret_notes = ?, updated_at = ?
             WHERE id = ?
             """,
             (
+                story_id,
                 new_session_num,
                 title,
                 str(payload.get("play_date", existing["play_date"])).strip(),
@@ -3886,10 +4120,15 @@ def _apply_seed_template(conn: sqlite3.Connection, cid: int, tpl: str, now: str)
                 (cid, role, name, alias, clan, sect, gen, hp, wp, bp, bpm, hum, json.dumps(discs, ensure_ascii=False), json.dumps(traits, ensure_ascii=False), 6 if role == "pc" else 8, -180 + (idx % 3) * 180, -100 + (idx // 3) * 200, now, now),
             )
             ids[name] = c.lastrowid
-        s_cur = conn.execute(
-            """INSERT INTO sessions (chronicle_id, session_number, title, in_game_date, recap, created_at, updated_at)
-               VALUES (?, 1, 'Cónclave bajo la Mezquita', '2 de noviembre de 1242', 'Primera reunión de la corte nocturna tras el robo del relicario.', ?, ?)""",
+        st_cur = conn.execute(
+            """INSERT INTO stories (chronicle_id, story_number, title, status, synopsis, created_at, updated_at)
+               VALUES (?, 1, 'El Relicario de San Cristóbal', 'En curso', 'Un robo sacrílego enfrenta a los clanes bajo las murallas de Toledo.', ?, ?)""",
             (cid, now, now),
+        )
+        s_cur = conn.execute(
+            """INSERT INTO sessions (chronicle_id, story_id, session_number, title, in_game_date, recap, created_at, updated_at)
+               VALUES (?, ?, 1, 'Cónclave bajo la Mezquita', '2 de noviembre de 1242', 'Primera reunión de la corte nocturna tras el robo del relicario.', ?, ?)""",
+            (cid, st_cur.lastrowid, now, now),
         )
         conn.execute(
             """INSERT INTO scenes (chronicle_id, session_id, session_number, scene_order, title, location, scene_type, status, mood_sensory, objectives, character_ids_json, created_at, updated_at)
@@ -3949,10 +4188,15 @@ def _apply_seed_template(conn: sqlite3.Connection, cid: int, tpl: str, now: str)
                 (cid, role, name, alias, clan, sect, gen, hp, wp, bp, bpm, hum, json.dumps(discs, ensure_ascii=False), json.dumps(traits, ensure_ascii=False), 6 if role == "pc" else 8, -160 + (idx % 3) * 160, -90 + (idx // 3) * 180, now, now),
             )
             ids[name] = c.lastrowid
-        s_cur = conn.execute(
-            """INSERT INTO sessions (chronicle_id, session_number, title, in_game_date, recap, created_at, updated_at)
-               VALUES (?, 1, 'Sombras en el Guadalquivir', '28 de abril de 1998', 'Inicio de la investigación sobre los neonatos desaparecidos.', ?, ?)""",
+        st_cur = conn.execute(
+            """INSERT INTO stories (chronicle_id, story_number, title, status, synopsis, created_at, updated_at)
+               VALUES (?, 1, 'Sombras en el Guadalquivir', 'En curso', 'Dos neonatos desaparecidos y el sello de la Mano Negra sacuden la feria.', ?, ?)""",
             (cid, now, now),
+        )
+        s_cur = conn.execute(
+            """INSERT INTO sessions (chronicle_id, story_id, session_number, title, in_game_date, recap, created_at, updated_at)
+               VALUES (?, ?, 1, 'Sombras en el Guadalquivir', '28 de abril de 1998', 'Inicio de la investigación sobre los neonatos desaparecidos.', ?, ?)""",
+            (cid, st_cur.lastrowid, now, now),
         )
         conn.execute(
             """INSERT INTO scenes (chronicle_id, session_id, session_number, scene_order, title, location, scene_type, status, mood_sensory, objectives, character_ids_json, created_at, updated_at)

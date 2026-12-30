@@ -609,6 +609,12 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(created, HTTPStatus.CREATED)
                 return
 
+            m = re.fullmatch(r"/api/chronicles/(\d+)/stories", path)
+            if m:
+                created = db.create_story(self.db_path, int(m.group(1)), body)
+                self._send_json(created, HTTPStatus.CREATED)
+                return
+
             m = re.fullmatch(r"/api/chronicles/(\d+)/sessions", path)
             if m:
                 created = db.create_session(self.db_path, int(m.group(1)), body)
@@ -757,6 +763,7 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 (r"/api/keypoints/(\d+)", db.update_key_point, "Punto clave"),
                 (r"/api/clocks/(\d+)", db.update_clock, "Reloj"),
                 (r"/api/relationships/(\d+)", db.update_relationship, "Relación"),
+                (r"/api/stories/(\d+)", db.update_story, "Partida"),
                 (r"/api/sessions/(\d+)", db.update_session, "Sesión"),
                 (r"/api/domains/(\d+)", db.update_domain, "Dominio"),
                 (r"/api/combat/(\d+)", db.update_combat_entry, "Combatiente"),
@@ -879,6 +886,7 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 (r"/api/clocks/(\d+)", db.delete_clock, "Reloj"),
                 (r"/api/relationships/(\d+)", db.delete_relationship, "Relación"),
                 (r"/api/rolls/(\d+)", db.delete_roll, "Tirada"),
+                (r"/api/stories/(\d+)", db.delete_story, "Partida"),
                 (r"/api/sessions/(\d+)", db.delete_session, "Sesión"),
                 (r"/api/domains/(\d+)", db.delete_domain, "Dominio"),
                 (r"/api/combat/(\d+)", db.delete_combat_entry, "Combatiente"),

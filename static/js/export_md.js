@@ -126,10 +126,13 @@ export function exportCharacterMarkdown(ch, edition = "V5", hideSecrets = true) 
   return lines.join("\n");
 }
 
-export function exportSessionMarkdown(session, scenes = [], hideSecrets = true) {
+export function exportSessionMarkdown(session, scenes = [], hideSecrets = true, story = null) {
   const lines = [];
-  lines.push(`# Partida ${session.session_number}: ${session.title}`);
+  lines.push(`# Sesión ${session.session_number}: ${session.title}`);
   lines.push("");
+  if (story) {
+    lines.push(`- **Partida:** ${story.story_number}. ${story.title}`);
+  }
   if (session.play_date || session.in_game_date) {
     lines.push(`- **Fecha real:** ${session.play_date || "—"} | **Fecha en juego:** ${session.in_game_date || "—"}`);
   }
@@ -220,21 +223,39 @@ export function exportChronicleMarkdown(overview, hideSecrets = true) {
     lines.push("");
   }
 
+  const stories = (overview.stories || []).filter((st) => !hideSecrets || !st.is_secret);
   const sessions = (overview.sessions || []).filter((s) => !hideSecrets || !s.is_secret);
-  if (sessions.length) {
-    lines.push("## Partidas y Escenas");
-    for (const s of sessions) {
-      lines.push(`### Partida ${s.session_number}: ${s.title}${s.xp_awarded ? ` (+${s.xp_awarded} PX)` : ""}`);
-      if (s.recap) lines.push(s.recap);
-      const linked = (overview.scenes || []).filter(
-        (sc) =>
-          (sc.session_id ? sc.session_id === s.id : sc.session_number === s.session_number) &&
-          (!hideSecrets || !sc.is_secret),
-      );
-      for (const sc of linked) {
-        lines.push(`- **Escena ${sc.scene_order}: ${sc.title}** (${sc.status})${sc.location ? ` — ${sc.location}` : ""}`);
-      }
+  const allScenes = (overview.scenes || []).filter((sc) => !hideSecrets || !sc.is_secret);
+
+  const pushSession = (s, headingPrefix) => {
+    lines.push(`${headingPrefix} Sesión ${s.session_number}: ${s.title}${s.xp_awarded ? ` (+${s.xp_awarded} PX)` : ""}`);
+    if (s.recap) lines.push(s.recap);
+    const linked = allScenes.filter((sc) => (sc.session_id ? sc.session_id === s.id : sc.session_number === s.session_number));
+    for (const sc of linked) {
+      lines.push(`- **Escena ${sc.scene_order}: ${sc.title}** (${sc.status})${sc.location ? ` — ${sc.location}` : ""}`);
+    }
+    lines.push("");
+  };
+
+  if (stories.length || sessions.length) {
+    lines.push("## Partidas, Sesiones y Escenas");
+    const assignedSessIds = new Set();
+    for (const st of stories) {
+      lines.push(`### Partida ${st.story_number}: ${st.title} (${st.status || "En curso"})`);
+      if (st.synopsis) lines.push(st.synopsis);
       lines.push("");
+      const stSessions = sessions.filter((s) => s.story_id === st.id);
+      for (const s of stSessions) {
+        assignedSessIds.add(s.id);
+        pushSession(s, "####");
+      }
+    }
+    const orphanSessions = sessions.filter((s) => !assignedSessIds.has(s.id));
+    if (orphanSessions.length) {
+      if (stories.length) lines.push("### Sesiones sin partida asignada");
+      for (const s of orphanSessions) {
+        pushSession(s, stories.length ? "####" : "###");
+      }
     }
   }
 

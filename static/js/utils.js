@@ -19,6 +19,7 @@ export const CHARACTER_STATUSES = [
 export const SCENE_TYPES = [
   "Social", "Investigación", "Acción / Terror", "Sigilo", "Elíseo", "Caza", "Introspección", "Interludio",
 ];
+export const STORY_STATUSES = ["Planeada", "En curso", "Completada", "Pausada"];
 export const SCENE_STATUSES = ["Planeada", "En curso", "Completada", "Descartada"];
 
 // ---------------------------------------------------------------------------

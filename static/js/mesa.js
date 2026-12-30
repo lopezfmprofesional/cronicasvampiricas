@@ -410,7 +410,7 @@ function renderTable(data) {
     <section class="card card-crimson mesa-span-2">
       <div class="card-header">
         <h2>Escena actual</h2>
-        ${activeScene ? `<span class="badge badge-gold">Partida ${activeScene.session_number} · ${escapeHtml(activeScene.scene_type)}</span>` : ""}
+        ${activeScene ? `<span class="badge badge-gold">Sesión ${activeScene.session_number} · ${escapeHtml(activeScene.scene_type)}</span>` : ""}
       </div>
       ${activeScene ? `
         <h3 style="font-size:1.35rem;color:var(--gold)">${escapeHtml(activeScene.title)}</h3>

@@ -953,6 +953,128 @@ class TestDatabaseAndAPI(unittest.TestCase):
         })
         self.assertEqual(st, 400)
 
+    def test_four_level_hierarchy_stories_sessions_scenes(self):
+        import sqlite3
+
+        # 1. Crear crónica y cadena completa Crónica -> Partida -> Sesión -> Escena
+        st, _, ch = self._req("POST", "/api/chronicles", {"title": "Crónica 4 Niveles", "edition": "V20"})
+        self.assertEqual(st, 201)
+        cid = ch["id"]
+
+        st, _, story = self._req("POST", f"/api/chronicles/{cid}/stories", {
+            "story_number": 1, "title": "La Sombra del Cardenal", "status": "En curso", "synopsis": "Arco inicial",
+        })
+        self.assertEqual(st, 201)
+        st, _, story_up = self._req("PUT", f"/api/stories/{story['id']}", {"themes": "Intriga, traición"})
+        self.assertEqual(st, 200)
+        self.assertEqual(story_up["themes"], "Intriga, traición")
+
+        st, _, sess = self._req("POST", f"/api/chronicles/{cid}/sessions", {
+            "story_id": story["id"], "session_number": 1, "title": "Noche de audiencias", "xp_awarded": 2,
+        })
+        self.assertEqual(st, 201)
+        self.assertEqual(sess["story_id"], story["id"])
+
+        st, _, sc = self._req("POST", f"/api/chronicles/{cid}/scenes", {
+            "session_id": sess["id"], "scene_order": 1, "title": "Llegada al Elíseo",
+        })
+        self.assertEqual(st, 201)
+        self.assertEqual(sc["session_id"], sess["id"])
+
+        st, _, ov = self._req("GET", f"/api/chronicles/{cid}/overview")
+        self.assertEqual(st, 200)
+        self.assertEqual(len(ov["stories"]), 1)
+        self.assertEqual(ov["sessions"][0]["story_id"], story["id"])
+        self.assertEqual(ov["scenes"][0]["session_id"], sess["id"])
+
+        # 2. Export / import remapea story_id -> session -> scene
+        st, _, bundle = self._req("GET", f"/api/chronicles/{cid}/export")
+        self.assertEqual(st, 200)
+        st, _, imp = self._req("POST", "/api/chronicles/import", bundle)
+        self.assertEqual(st, 201)
+        st, _, imp_ov = self._req("GET", f"/api/chronicles/{imp['id']}/overview")
+        self.assertEqual(len(imp_ov["stories"]), 1)
+        new_story_id = imp_ov["stories"][0]["id"]
+        new_sess_id = imp_ov["sessions"][0]["id"]
+        self.assertNotEqual(new_story_id, story["id"])
+        self.assertEqual(imp_ov["sessions"][0]["story_id"], new_story_id)
+        self.assertEqual(imp_ov["scenes"][0]["session_id"], new_sess_id)
+
+        # 3. Borrar partida deja sesiones vivas con story_id = None
+        st, _, _ = self._req("DELETE", f"/api/stories/{story['id']}")
+        self.assertEqual(st, 200)
+        st, _, ov_after = self._req("GET", f"/api/chronicles/{cid}/overview")
+        self.assertEqual(len(ov_after["stories"]), 0)
+        self.assertEqual(len(ov_after["sessions"]), 1)
+        self.assertIsNone(ov_after["sessions"][0]["story_id"])
+
+        # 4. Migración automática desde BD legacy sin stories / story_id / session_id
+        with tempfile.TemporaryDirectory() as mig_dir:
+            mig_db = Path(mig_dir) / "legacy_4lvl.db"
+            conn = sqlite3.connect(str(mig_db))
+            conn.executescript(
+                """
+                CREATE TABLE chronicles (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    edition TEXT NOT NULL CHECK (edition IN ('V5', 'V20', 'VDA20')),
+                    setting TEXT NOT NULL DEFAULT '',
+                    synopsis TEXT NOT NULL DEFAULT '',
+                    tenets TEXT NOT NULL DEFAULT '',
+                    current_session INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE sessions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    chronicle_id INTEGER NOT NULL,
+                    session_number INTEGER NOT NULL DEFAULT 1,
+                    title TEXT NOT NULL,
+                    play_date TEXT NOT NULL DEFAULT '',
+                    in_game_date TEXT NOT NULL DEFAULT '',
+                    recap TEXT NOT NULL DEFAULT '',
+                    highlights TEXT NOT NULL DEFAULT '',
+                    next_hooks TEXT NOT NULL DEFAULT '',
+                    xp_awarded INTEGER NOT NULL DEFAULT 0,
+                    xp_notes TEXT NOT NULL DEFAULT '',
+                    is_secret INTEGER NOT NULL DEFAULT 0,
+                    secret_notes TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE scenes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    chronicle_id INTEGER NOT NULL,
+                    session_number INTEGER NOT NULL DEFAULT 1,
+                    scene_order INTEGER NOT NULL DEFAULT 1,
+                    title TEXT NOT NULL,
+                    location TEXT NOT NULL DEFAULT '',
+                    scene_type TEXT NOT NULL DEFAULT 'Investigación',
+                    status TEXT NOT NULL DEFAULT 'Planeada',
+                    mood_sensory TEXT NOT NULL DEFAULT '',
+                    objectives TEXT NOT NULL DEFAULT '',
+                    complications TEXT NOT NULL DEFAULT '',
+                    summary TEXT NOT NULL DEFAULT '',
+                    resolution TEXT NOT NULL DEFAULT '',
+                    is_secret INTEGER NOT NULL DEFAULT 0,
+                    secret_notes TEXT NOT NULL DEFAULT '',
+                    character_ids_json TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                INSERT INTO chronicles (id, title, edition, created_at, updated_at) VALUES (1, 'Legacy', 'V5', '2026-01-01', '2026-01-01');
+                INSERT INTO sessions (id, chronicle_id, session_number, title, created_at, updated_at) VALUES (10, 1, 1, 'Sesión Antigua', '2026-01-01', '2026-01-01');
+                INSERT INTO scenes (id, chronicle_id, session_number, title, created_at, updated_at) VALUES (20, 1, 1, 'Escena Antigua', '2026-01-01', '2026-01-01');
+                """
+            )
+            conn.commit()
+            conn.close()
+            db.init_db(mig_db, seed_demo=False)
+            ov_mig = db.get_overview(mig_db, 1)
+            self.assertEqual(len(ov_mig["stories"]), 1)
+            self.assertEqual(ov_mig["sessions"][0]["story_id"], ov_mig["stories"][0]["id"])
+            self.assertEqual(ov_mig["scenes"][0]["session_id"], 10)
+
 
 class TestQRCode(unittest.TestCase):
     def test_rs_syndrome_zero(self):

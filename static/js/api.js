@@ -76,6 +76,11 @@ export const api = {
     }),
   deleteRoll: (rollId) => request(`/api/rolls/${rollId}`, { method: "DELETE" }),
 
+  // Partidas (stories) — Crónica -> Partida -> Sesión -> Escenas
+  createStory: (cid, payload) => request(`/api/chronicles/${cid}/stories`, { method: "POST", body: payload }),
+  updateStory: (id, payload) => request(`/api/stories/${id}`, { method: "PUT", body: payload }),
+  deleteStory: (id) => request(`/api/stories/${id}`, { method: "DELETE" }),
+
   // Diario de sesiones
   createSession: (cid, payload) => request(`/api/chronicles/${cid}/sessions`, { method: "POST", body: payload }),
   updateSession: (id, payload) => request(`/api/sessions/${id}`, { method: "PUT", body: payload }),

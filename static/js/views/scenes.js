@@ -1,7 +1,8 @@
-// Vista unificada jerárquica: Crónica -> Partidas -> Escenas
+// Vista unificada jerárquica: Crónica -> Partida -> Sesión -> Escenas
 
-import { getSessions, getScenes, getCharacters } from "../state.js";
+import { getStories, getSessions, getScenes, getCharacters } from "../state.js";
 import {
+  STORY_STATUSES,
   SCENE_TYPES,
   SCENE_STATUSES,
   escapeHtml,
@@ -18,7 +19,7 @@ import {
   printMarkdownPreview,
 } from "../export_md.js";
 
-const viewFilter = { status: "", sessionId: "" };
+const viewFilter = { storyId: "", sessionId: "", status: "" };
 
 function scenesForSession(sess, allScenes) {
   return allScenes
@@ -26,103 +27,190 @@ function scenesForSession(sess, allScenes) {
     .sort((a, b) => (a.scene_order || 1) - (b.scene_order || 1));
 }
 
+function sessionsForStory(story, allSessions) {
+  return allSessions
+    .filter((sess) => sess.story_id === story.id)
+    .sort((a, b) => (b.session_number || 1) - (a.session_number || 1) || b.id - a.id);
+}
+
 export function renderScenesView(container, ctx) {
+  const allStories = getStories();
   const allSessions = getSessions();
   const allScenes = getScenes();
+  const storyMap = new Map(allStories.map((st) => [st.id, st]));
   const charMap = new Map(ctx.state.overview.characters.map((c) => [c.id, c]));
   const totalXp = (ctx.state.overview.sessions || []).reduce((sum, s) => sum + (Number(s.xp_awarded) || 0), 0);
 
-  const visibleSessions = allSessions.filter((sess) => {
-    if (viewFilter.sessionId && String(sess.id) !== viewFilter.sessionId) return false;
+  const visibleStories = allStories.filter((st) => {
+    if (viewFilter.storyId && String(st.id) !== viewFilter.storyId) return false;
     return true;
   });
 
+  const assignedSessionIds = new Set();
   const assignedSceneIds = new Set();
+  for (const st of allStories) {
+    for (const sess of sessionsForStory(st, allSessions)) {
+      assignedSessionIds.add(sess.id);
+    }
+  }
   for (const sess of allSessions) {
     for (const sc of scenesForSession(sess, allScenes)) {
       assignedSceneIds.add(sc.id);
     }
   }
+
+  const orphanSessions = allSessions
+    .filter((sess) => !assignedSessionIds.has(sess.id))
+    .filter(() => !viewFilter.storyId)
+    .filter((sess) => !viewFilter.sessionId || String(sess.id) === viewFilter.sessionId);
+
   const orphanScenes = allScenes
     .filter((sc) => !assignedSceneIds.has(sc.id))
-    .filter((sc) => !viewFilter.sessionId)
+    .filter(() => !viewFilter.storyId && !viewFilter.sessionId)
     .filter((sc) => !viewFilter.status || sc.status === viewFilter.status)
     .sort((a, b) => (b.session_number || 1) - (a.session_number || 1) || (a.scene_order || 1) - (b.scene_order || 1));
 
+  const renderSessionBlock = (sess) => {
+    const linked = scenesForSession(sess, allScenes);
+    const filteredScenes = viewFilter.status
+      ? linked.filter((sc) => sc.status === viewFilter.status)
+      : linked;
+
+    return `
+      <article class="card session-card">
+        <div class="session-card-header">
+          <div style="min-width:0">
+            <div class="badges" style="margin-bottom:4px">
+              <span class="badge badge-gold mono">Sesión ${sess.session_number}</span>
+              <span class="badge">${linked.length} escena(s)</span>
+              ${sess.xp_awarded ? `<span class="badge badge-emerald">+${sess.xp_awarded} PX</span>` : ""}
+              ${sess.play_date ? `<span class="badge">📅 ${escapeHtml(sess.play_date)}</span>` : ""}
+              ${sess.in_game_date ? `<span class="badge">☽ ${escapeHtml(sess.in_game_date)}</span>` : ""}
+              ${sess.is_secret ? `<span class="badge badge-secret">Oculta</span>` : ""}
+            </div>
+            <h3 class="session-card-title">${escapeHtml(sess.title)}</h3>
+          </div>
+          <div class="card-actions" style="flex-wrap:wrap">
+            <button class="btn btn-xs btn-crimson" data-add-scene-to="${sess.id}" title="Añadir escena a esta sesión">+ Escena</button>
+            <button class="btn btn-xs" data-sess-md="${sess.id}" title="Exportar sesión a Markdown">📄 MD</button>
+            <button class="icon-btn" data-edit-sess="${sess.id}" title="Editar sesión">✎</button>
+            <button class="icon-btn" data-del-sess="${sess.id}" title="Eliminar sesión">🗑</button>
+          </div>
+        </div>
+
+        ${sess.recap ? `<div class="scene-block" style="margin-top:8px"><div class="scene-block-label">En la noche anterior…</div><div style="white-space:pre-line">${escapeHtml(sess.recap)}</div></div>` : ""}
+        ${(sess.highlights || sess.next_hooks) ? `
+          <div class="scene-sections" style="margin-top:8px">
+            ${sess.highlights ? `<div class="scene-block"><div class="scene-block-label">Decisiones y momentos clave</div><div style="white-space:pre-line">${escapeHtml(sess.highlights)}</div></div>` : ""}
+            ${sess.next_hooks ? `<div class="scene-block"><div class="scene-block-label">Ganchos próxima sesión</div><div style="white-space:pre-line">${escapeHtml(sess.next_hooks)}</div></div>` : ""}
+          </div>` : ""}
+        ${sess.xp_notes ? `<div class="muted" style="font-size:0.76rem;margin-top:6px"><strong>Detalle PX:</strong> ${escapeHtml(sess.xp_notes)}</div>` : ""}
+
+        ${!ctx.state.hideSecrets && sess.secret_notes ? `
+          <div class="secret-box">
+            <div class="secret-box-title">Notas secretas de la sesión</div>
+            <div style="white-space:pre-line">${escapeHtml(sess.secret_notes)}</div>
+          </div>` : ""}
+
+        <div class="session-scenes">
+          <div class="partida-scenes-label">
+            <span>Escenas de la Sesión ${sess.session_number}</span>
+            <span class="muted">${filteredScenes.length}${viewFilter.status ? ` de ${linked.length}` : ""}</span>
+          </div>
+          ${filteredScenes.length
+            ? `<div class="scene-list">${filteredScenes.map((sc) => renderSceneCard(sc, charMap, ctx.state.hideSecrets)).join("")}</div>`
+            : `<div class="partida-scenes-empty">
+                 <span>${viewFilter.status ? "Ninguna escena coincide con el filtro de estado." : "Esta sesión todavía no tiene escenas."}</span>
+                 <button class="btn btn-xs btn-gold" data-add-scene-to="${sess.id}">+ Añadir primera escena</button>
+               </div>`}
+        </div>
+      </article>`;
+  };
+
   let bodyHtml = "";
-  if (visibleSessions.length === 0 && orphanScenes.length === 0) {
+  if (visibleStories.length === 0 && orphanSessions.length === 0 && orphanScenes.length === 0) {
     bodyHtml = `
       <div class="empty-state">
-        <h3>Aún no hay partidas ni escenas registradas</h3>
-        <p>Las crónicas se componen de <strong>Partidas</strong> y cada partida contiene sus <strong>Escenas</strong> ordenadas.</p>
+        <h3>Aún no hay partidas, sesiones ni escenas</h3>
+        <p>La estructura es: <strong>Crónica → Partida → Sesión → Escenas</strong>.</p>
         <div style="display:flex;gap:8px;justify-content:center;margin-top:12px;flex-wrap:wrap">
-          <button class="btn btn-gold" id="empty-new-session">+ Primera partida</button>
-          <button class="btn btn-crimson" id="empty-new-scene">+ Nueva escena</button>
+          <button class="btn btn-crimson" id="empty-new-story">+ Primera partida</button>
+          <button class="btn btn-gold" id="empty-new-session">+ Nueva sesión</button>
+          <button class="btn" id="empty-new-scene">+ Nueva escena</button>
         </div>
       </div>`;
   } else {
-    bodyHtml = visibleSessions.map((sess) => {
-      const linked = scenesForSession(sess, allScenes);
-      const filteredScenes = viewFilter.status
-        ? linked.filter((sc) => sc.status === viewFilter.status)
-        : linked;
+    bodyHtml = visibleStories.map((st) => {
+      const stSessions = sessionsForStory(st, allSessions);
+      const filteredSessions = viewFilter.sessionId
+        ? stSessions.filter((s) => String(s.id) === viewFilter.sessionId)
+        : stSessions;
+      const stSceneCount = stSessions.reduce((acc, s) => acc + scenesForSession(s, allScenes).length, 0);
+      const stXp = stSessions.reduce((acc, s) => acc + (Number(s.xp_awarded) || 0), 0);
 
       return `
-        <section class="card partida-card">
-          <div class="partida-header">
+        <section class="card story-card">
+          <div class="story-header">
             <div style="min-width:0">
               <div class="badges" style="margin-bottom:5px">
-                <span class="badge badge-gold mono">Partida ${sess.session_number}</span>
-                <span class="badge">${linked.length} escena(s)</span>
-                ${sess.xp_awarded ? `<span class="badge badge-emerald">+${sess.xp_awarded} PX</span>` : ""}
-                ${sess.play_date ? `<span class="badge">📅 ${escapeHtml(sess.play_date)}</span>` : ""}
-                ${sess.in_game_date ? `<span class="badge">☽ ${escapeHtml(sess.in_game_date)}</span>` : ""}
-                ${sess.is_secret ? `<span class="badge badge-secret">Oculta</span>` : ""}
+                <span class="badge badge-crimson mono">Partida ${st.story_number}</span>
+                <span class="badge ${statusBadgeClass(st.status)}">${escapeHtml(st.status || "En curso")}</span>
+                <span class="badge">${stSessions.length} sesión(es)</span>
+                <span class="badge">${stSceneCount} escena(s)</span>
+                ${stXp ? `<span class="badge badge-emerald">${stXp} PX</span>` : ""}
+                ${st.is_secret ? `<span class="badge badge-secret">Oculta</span>` : ""}
               </div>
-              <h2 class="partida-title">${escapeHtml(sess.title)}</h2>
+              <h2 class="story-title">${escapeHtml(st.title)}</h2>
             </div>
             <div class="card-actions" style="flex-wrap:wrap">
-              <button class="btn btn-xs btn-crimson" data-add-scene-to="${sess.id}" title="Añadir una escena dentro de esta partida">+ Escena</button>
-              <button class="btn btn-xs" data-sess-md="${sess.id}" title="Exportar esta partida a Markdown">📄 MD</button>
-              <button class="icon-btn" data-edit-sess="${sess.id}" title="Editar partida">✎</button>
-              <button class="icon-btn" data-del-sess="${sess.id}" title="Eliminar partida">🗑</button>
+              <button class="btn btn-xs btn-gold" data-add-session-to="${st.id}" title="Añadir sesión dentro de esta partida">+ Sesión</button>
+              <button class="icon-btn" data-edit-story="${st.id}" title="Editar partida">✎</button>
+              <button class="icon-btn" data-del-story="${st.id}" title="Eliminar partida">🗑</button>
             </div>
           </div>
 
-          ${sess.recap ? `<div class="scene-block" style="margin-top:8px"><div class="scene-block-label">En la noche anterior…</div><div style="white-space:pre-line">${escapeHtml(sess.recap)}</div></div>` : ""}
-          ${(sess.highlights || sess.next_hooks) ? `
-            <div class="scene-sections" style="margin-top:8px">
-              ${sess.highlights ? `<div class="scene-block"><div class="scene-block-label">Decisiones y momentos clave</div><div style="white-space:pre-line">${escapeHtml(sess.highlights)}</div></div>` : ""}
-              ${sess.next_hooks ? `<div class="scene-block"><div class="scene-block-label">Ganchos próxima partida</div><div style="white-space:pre-line">${escapeHtml(sess.next_hooks)}</div></div>` : ""}
-            </div>` : ""}
-          ${sess.xp_notes ? `<div class="muted" style="font-size:0.77rem;margin-top:6px"><strong>Detalle PX:</strong> ${escapeHtml(sess.xp_notes)}</div>` : ""}
-
-          ${!ctx.state.hideSecrets && sess.secret_notes ? `
+          ${st.synopsis ? `<p class="soft" style="font-size:0.88rem;margin:8px 0 0">${escapeHtml(st.synopsis)}</p>` : ""}
+          ${st.themes ? `<div class="muted" style="font-size:0.78rem;margin-top:5px"><strong>Temas:</strong> ${escapeHtml(st.themes)}</div>` : ""}
+          ${st.notes ? `<div class="muted" style="font-size:0.78rem;margin-top:4px;white-space:pre-line">${escapeHtml(st.notes)}</div>` : ""}
+          ${!ctx.state.hideSecrets && st.secret_notes ? `
             <div class="secret-box">
               <div class="secret-box-title">Notas secretas de la partida</div>
-              <div style="white-space:pre-line">${escapeHtml(sess.secret_notes)}</div>
+              <div style="white-space:pre-line">${escapeHtml(st.secret_notes)}</div>
             </div>` : ""}
 
-          <div class="partida-scenes">
+          <div class="story-sessions">
             <div class="partida-scenes-label">
-              <span>Escenas de la Partida ${sess.session_number}</span>
-              <span class="muted">${filteredScenes.length}${viewFilter.status ? ` de ${linked.length}` : ""}</span>
+              <span>Sesiones de la Partida ${st.story_number}</span>
+              <span class="muted">${filteredSessions.length}${viewFilter.sessionId ? ` de ${stSessions.length}` : ""}</span>
             </div>
-            ${filteredScenes.length
-              ? `<div class="scene-list">${filteredScenes.map((sc) => renderSceneCard(sc, charMap, ctx.state.hideSecrets)).join("")}</div>`
+            ${filteredSessions.length
+              ? `<div style="display:flex;flex-direction:column;gap:14px">${filteredSessions.map(renderSessionBlock).join("")}</div>`
               : `<div class="partida-scenes-empty">
-                   <span>${viewFilter.status ? "Ninguna escena coincide con el filtro de estado." : "Esta partida todavía no tiene escenas."}</span>
-                   <button class="btn btn-xs btn-gold" data-add-scene-to="${sess.id}">+ Añadir primera escena</button>
+                   <span>${viewFilter.sessionId ? "La sesión filtrada no pertenece a esta partida." : "Esta partida todavía no tiene sesiones."}</span>
+                   <button class="btn btn-xs btn-gold" data-add-session-to="${st.id}">+ Añadir primera sesión</button>
                  </div>`}
           </div>
         </section>`;
     }).join("");
 
+    if (orphanSessions.length > 0) {
+      bodyHtml += `
+        <section class="session-group" style="margin-top:16px">
+          <div class="session-title">
+            <span>Sesiones sin partida asignada</span>
+            <span class="badge badge-amber">${orphanSessions.length}</span>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:14px">
+            ${orphanSessions.map(renderSessionBlock).join("")}
+          </div>
+        </section>`;
+    }
+
     if (orphanScenes.length > 0) {
       bodyHtml += `
-        <section class="session-group" style="margin-top:20px">
+        <section class="session-group" style="margin-top:16px">
           <div class="session-title">
-            <span>Escenas sin partida asignada</span>
+            <span>Escenas sin sesión asignada</span>
             <span class="badge badge-amber">${orphanScenes.length}</span>
           </div>
           <div class="scene-list">
@@ -135,23 +223,32 @@ export function renderScenesView(container, ctx) {
   container.innerHTML = `
     <div class="view-header">
       <div>
-        <h1>Partidas y Escenas</h1>
+        <h1>Partidas, Sesiones y Escenas</h1>
         <div class="view-header-sub">
-          Jerarquía: Crónica → <strong>${allSessions.length} partida(s)</strong> → <strong>${allScenes.length} escena(s)</strong> · <strong class="text-gold">${totalXp} PX</strong> otorgados en total.
+          Crónica → <strong>${allStories.length} partida(s)</strong> → <strong>${allSessions.length} sesión(es)</strong> → <strong>${allScenes.length} escena(s)</strong> · <strong class="text-gold">${totalXp} PX</strong> otorgados.
         </div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn btn-sm" id="btn-export-chron-md" title="Exportar resumen completo en Markdown">📄 Crónica MD</button>
         <button class="btn btn-sm" id="btn-print-chron" title="Vista imprimible / PDF">🖨 Imprimir</button>
-        <button class="btn btn-gold" id="btn-new-session">+ Nueva partida</button>
-        <button class="btn btn-crimson" id="btn-new-scene">+ Nueva escena</button>
+        <button class="btn btn-crimson" id="btn-new-story">+ Nueva partida</button>
+        <button class="btn btn-gold" id="btn-new-session">+ Nueva sesión</button>
+        <button class="btn" id="btn-new-scene">+ Nueva escena</button>
       </div>
     </div>
 
     <div class="toolbar">
-      <select id="sf-session">
+      <select id="sf-story">
         <option value="">Todas las partidas</option>
-        ${allSessions.map((sess) => `<option value="${sess.id}" ${viewFilter.sessionId === String(sess.id) ? "selected" : ""}>Partida ${sess.session_number}: ${escapeHtml(sess.title)}</option>`).join("")}
+        ${allStories.map((st) => `<option value="${st.id}" ${viewFilter.storyId === String(st.id) ? "selected" : ""}>Partida ${st.story_number}: ${escapeHtml(st.title)}</option>`).join("")}
+      </select>
+      <select id="sf-session">
+        <option value="">Todas las sesiones</option>
+        ${allSessions.map((sess) => {
+          const st = sess.story_id ? storyMap.get(sess.story_id) : null;
+          const prefix = st ? `P${st.story_number} · ` : "";
+          return `<option value="${sess.id}" ${viewFilter.sessionId === String(sess.id) ? "selected" : ""}>${prefix}Sesión ${sess.session_number}: ${escapeHtml(sess.title)}</option>`;
+        }).join("")}
       </select>
       <select id="sf-status">
         <option value="">Todos los estados de escena</option>
@@ -160,11 +257,13 @@ export function renderScenesView(container, ctx) {
       <button class="btn btn-sm btn-ghost" id="sf-clear">Limpiar</button>
     </div>
 
-    <div style="display:flex;flex-direction:column;gap:18px">${bodyHtml}</div>
+    <div style="display:flex;flex-direction:column;gap:20px">${bodyHtml}</div>
   `;
 
-  container.querySelector("#btn-new-session")?.addEventListener("click", () => openSessionModal(ctx, null));
-  container.querySelector("#empty-new-session")?.addEventListener("click", () => openSessionModal(ctx, null));
+  container.querySelector("#btn-new-story")?.addEventListener("click", () => openStoryModal(ctx, null));
+  container.querySelector("#empty-new-story")?.addEventListener("click", () => openStoryModal(ctx, null));
+  container.querySelector("#btn-new-session")?.addEventListener("click", () => openSessionModal(ctx, null, viewFilter.storyId ? Number(viewFilter.storyId) : null));
+  container.querySelector("#empty-new-session")?.addEventListener("click", () => openSessionModal(ctx, null, null));
   container.querySelector("#btn-new-scene")?.addEventListener("click", () => openSceneModal(ctx, null, viewFilter.sessionId ? Number(viewFilter.sessionId) : null));
   container.querySelector("#empty-new-scene")?.addEventListener("click", () => openSceneModal(ctx, null, null));
 
@@ -181,6 +280,10 @@ export function renderScenesView(container, ctx) {
     if (!ok) ctx.showToast("El navegador bloqueó la ventana de impresión.", "error");
   });
 
+  container.querySelector("#sf-story").addEventListener("change", (e) => {
+    viewFilter.storyId = e.target.value;
+    renderScenesView(container, ctx);
+  });
   container.querySelector("#sf-session").addEventListener("change", (e) => {
     viewFilter.sessionId = e.target.value;
     renderScenesView(container, ctx);
@@ -190,43 +293,30 @@ export function renderScenesView(container, ctx) {
     renderScenesView(container, ctx);
   });
   container.querySelector("#sf-clear").addEventListener("click", () => {
-    viewFilter.status = "";
+    viewFilter.storyId = "";
     viewFilter.sessionId = "";
+    viewFilter.status = "";
     renderScenesView(container, ctx);
   });
 
-  // Acciones de Partida
-  container.querySelectorAll("[data-add-scene-to]").forEach((btn) => {
+  // Acciones de Partida (stories)
+  container.querySelectorAll("[data-add-session-to]").forEach((btn) => {
+    btn.addEventListener("click", () => openSessionModal(ctx, null, Number(btn.dataset.addSessionTo)));
+  });
+  container.querySelectorAll("[data-edit-story]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      openSceneModal(ctx, null, Number(btn.dataset.addSceneTo));
+      const st = ctx.state.overview.stories.find((x) => x.id === Number(btn.dataset.editStory));
+      if (st) openStoryModal(ctx, st);
     });
   });
-
-  container.querySelectorAll("[data-sess-md]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const sess = ctx.state.overview.sessions.find((s) => s.id === Number(btn.dataset.sessMd));
-      if (!sess) return;
-      const md = exportSessionMarkdown(sess, ctx.state.overview.scenes, ctx.state.hideSecrets);
-      downloadTextFile(`partida-${sess.session_number}-${slugFilename(sess.title)}.md`, md);
-      ctx.showToast(`Partida ${sess.session_number} exportada.`, "success");
-    });
-  });
-
-  container.querySelectorAll("[data-edit-sess]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const sess = ctx.state.overview.sessions.find((s) => s.id === Number(btn.dataset.editSess));
-      if (sess) openSessionModal(ctx, sess);
-    });
-  });
-
-  container.querySelectorAll("[data-del-sess]").forEach((btn) => {
+  container.querySelectorAll("[data-del-story]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const sess = ctx.state.overview.sessions.find((s) => s.id === Number(btn.dataset.delSess));
-      if (!sess) return;
-      if (!confirm(`¿Eliminar la Partida ${sess.session_number} («${sess.title}»)? Sus escenas quedarán sin partida asignada.`)) return;
+      const st = ctx.state.overview.stories.find((x) => x.id === Number(btn.dataset.delStory));
+      if (!st) return;
+      if (!confirm(`¿Eliminar la Partida ${st.story_number} («${st.title}»)? Sus sesiones quedarán sin partida asignada.`)) return;
       try {
-        await ctx.api.deleteSession(sess.id);
-        if (viewFilter.sessionId === String(sess.id)) viewFilter.sessionId = "";
+        await ctx.api.deleteStory(st.id);
+        if (viewFilter.storyId === String(st.id)) viewFilter.storyId = "";
         await ctx.reloadOverview();
         ctx.renderActiveView();
         ctx.showToast("Partida eliminada.", "success");
@@ -236,14 +326,50 @@ export function renderScenesView(container, ctx) {
     });
   });
 
-  // Acciones de Escena
+  // Acciones de Sesión (sessions)
+  container.querySelectorAll("[data-add-scene-to]").forEach((btn) => {
+    btn.addEventListener("click", () => openSceneModal(ctx, null, Number(btn.dataset.addSceneTo)));
+  });
+  container.querySelectorAll("[data-sess-md]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const sess = ctx.state.overview.sessions.find((s) => s.id === Number(btn.dataset.sessMd));
+      if (!sess) return;
+      const st = sess.story_id ? storyMap.get(sess.story_id) : null;
+      const md = exportSessionMarkdown(sess, ctx.state.overview.scenes, ctx.state.hideSecrets, st);
+      downloadTextFile(`sesion-${sess.session_number}-${slugFilename(sess.title)}.md`, md);
+      ctx.showToast(`Sesión ${sess.session_number} exportada.`, "success");
+    });
+  });
+  container.querySelectorAll("[data-edit-sess]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const sess = ctx.state.overview.sessions.find((s) => s.id === Number(btn.dataset.editSess));
+      if (sess) openSessionModal(ctx, sess);
+    });
+  });
+  container.querySelectorAll("[data-del-sess]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const sess = ctx.state.overview.sessions.find((s) => s.id === Number(btn.dataset.delSess));
+      if (!sess) return;
+      if (!confirm(`¿Eliminar la Sesión ${sess.session_number} («${sess.title}»)? Sus escenas quedarán sin sesión asignada.`)) return;
+      try {
+        await ctx.api.deleteSession(sess.id);
+        if (viewFilter.sessionId === String(sess.id)) viewFilter.sessionId = "";
+        await ctx.reloadOverview();
+        ctx.renderActiveView();
+        ctx.showToast("Sesión eliminada.", "success");
+      } catch (err) {
+        ctx.showToast(err.message, "error");
+      }
+    });
+  });
+
+  // Acciones de Escena (scenes)
   container.querySelectorAll("[data-edit-scene]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const sc = ctx.state.overview.scenes.find((s) => s.id === Number(btn.dataset.editScene));
       if (sc) openSceneModal(ctx, sc);
     });
   });
-
   container.querySelectorAll("[data-scene-status]").forEach((sel) => {
     sel.addEventListener("change", async () => {
       const id = Number(sel.dataset.sceneStatus);
@@ -257,7 +383,6 @@ export function renderScenesView(container, ctx) {
       }
     });
   });
-
   container.querySelectorAll("[data-roll-scene]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const sc = ctx.state.overview.scenes.find((s) => s.id === Number(btn.dataset.rollScene));
@@ -265,11 +390,9 @@ export function renderScenesView(container, ctx) {
       ctx.openDiceDrawer({ sceneId: String(sc.id), label: `Escena: ${sc.title}` });
     });
   });
-
   container.querySelectorAll("[data-open-sheet]").forEach((btn) => {
     btn.addEventListener("click", () => openCharacterSheetModal(ctx, Number(btn.dataset.openSheet)));
   });
-
   container.querySelectorAll("[data-del-scene]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const sc = ctx.state.overview.scenes.find((s) => s.id === Number(btn.dataset.delScene));
@@ -284,6 +407,97 @@ export function renderScenesView(container, ctx) {
         ctx.showToast(err.message, "error");
       }
     });
+  });
+}
+
+export function openStoryModal(ctx, existing = null) {
+  const isEdit = Boolean(existing);
+  const allStories = ctx.state.overview?.stories || [];
+  const nextNum = allStories.reduce((m, s) => Math.max(m, s.story_number || 0), 0) + 1;
+  const st = existing || {
+    story_number: nextNum,
+    title: "",
+    status: "En curso",
+    synopsis: "",
+    themes: "",
+    notes: "",
+    is_secret: false,
+    secret_notes: "",
+  };
+
+  ctx.openModal(isEdit ? `Editar Partida ${st.story_number}` : "Nueva Partida", `
+    <form id="story-form" class="form-grid">
+      <div class="field">
+        <label for="st-num">Número de partida</label>
+        <input id="st-num" type="number" min="1" value="${st.story_number || 1}" />
+      </div>
+      <div class="field">
+        <label for="st-status">Estado</label>
+        <select id="st-status">
+          ${STORY_STATUSES.map((s) => `<option value="${s}" ${st.status === s ? "selected" : ""}>${s}</option>`).join("")}
+        </select>
+      </div>
+      <div class="field form-full">
+        <label for="st-title">Título de la partida *</label>
+        <input id="st-title" required value="${escapeHtml(st.title)}" placeholder="Ej: Sangre en el Retiro" />
+      </div>
+      <div class="field form-full">
+        <label for="st-synopsis">Sinopsis / Arco principal</label>
+        <textarea id="st-synopsis" rows="3" placeholder="Objetivo central y antagonistas de esta partida...">${escapeHtml(st.synopsis)}</textarea>
+      </div>
+      <div class="field form-full">
+        <label for="st-themes">Temas / Tono</label>
+        <input id="st-themes" value="${escapeHtml(st.themes)}" placeholder="Ej: Intriga de corte, traición, horror personal" />
+      </div>
+      <div class="field form-full">
+        <label for="st-notes">Notas públicas</label>
+        <textarea id="st-notes" rows="2">${escapeHtml(st.notes)}</textarea>
+      </div>
+      <div class="field form-full">
+        <label class="checkbox-row">
+          <input type="checkbox" id="st-secret" ${st.is_secret ? "checked" : ""} />
+          <span>Ocultar partida en Modo Pantalla</span>
+        </label>
+      </div>
+      <div class="field form-full">
+        <label for="st-snotes">Notas secretas del Narrador</label>
+        <textarea id="st-snotes" rows="2">${escapeHtml(st.secret_notes)}</textarea>
+      </div>
+      <div class="form-footer form-full">
+        <button type="button" class="btn" id="st-cancel">Cancelar</button>
+        <button type="submit" class="btn btn-crimson">${isEdit ? "Guardar cambios" : "Crear partida"}</button>
+      </div>
+    </form>`, {
+    onMount: (root) => {
+      root.querySelector("#st-cancel").addEventListener("click", ctx.closeModal);
+      root.querySelector("#story-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const payload = {
+          story_number: Number(root.querySelector("#st-num").value) || 1,
+          status: root.querySelector("#st-status").value,
+          title: root.querySelector("#st-title").value.trim(),
+          synopsis: root.querySelector("#st-synopsis").value.trim(),
+          themes: root.querySelector("#st-themes").value.trim(),
+          notes: root.querySelector("#st-notes").value.trim(),
+          is_secret: root.querySelector("#st-secret").checked,
+          secret_notes: root.querySelector("#st-snotes").value.trim(),
+        };
+        try {
+          if (isEdit) {
+            await ctx.api.updateStory(st.id, payload);
+            ctx.showToast("Partida actualizada.", "success");
+          } else {
+            await ctx.api.createStory(ctx.state.activeChronicleId, payload);
+            ctx.showToast("Partida creada.", "success");
+          }
+          ctx.closeModal();
+          await ctx.reloadOverview();
+          ctx.renderActiveView();
+        } catch (err) {
+          ctx.showToast(err.message, "error");
+        }
+      });
+    },
   });
 }
 
@@ -338,6 +552,8 @@ function renderSceneCard(sc, charMap, hideSecrets) {
 
 export function openSceneModal(ctx, existing = null, defaultSessionId = null) {
   const isEdit = Boolean(existing);
+  const allStories = ctx.state.overview?.stories || [];
+  const storyMap = new Map(allStories.map((st) => [st.id, st]));
   const allSessions = ctx.state.overview?.sessions || [];
   const defaultSess = allSessions.find((s) => s.id === defaultSessionId)
     || (existing?.session_id ? allSessions.find((s) => s.id === existing.session_id) : null)
@@ -378,14 +594,18 @@ export function openSceneModal(ctx, existing = null, defaultSessionId = null) {
         <input id="s-title" required value="${escapeHtml(sc.title)}" placeholder="Ej: Encuentro en el almacén portuario" />
       </div>
       <div class="field">
-        <label for="s-session-id">Partida padre</label>
+        <label for="s-session-id">Sesión padre</label>
         <select id="s-session-id">
-          <option value="">Sin partida asignada</option>
-          ${allSessions.map((sess) => `<option value="${sess.id}" data-snum="${sess.session_number}" ${String(selectedSessionId) === String(sess.id) ? "selected" : ""}>Partida ${sess.session_number}: ${escapeHtml(sess.title)}</option>`).join("")}
+          <option value="">Sin sesión asignada</option>
+          ${allSessions.map((sess) => {
+            const st = sess.story_id ? storyMap.get(sess.story_id) : null;
+            const prefix = st ? `Partida ${st.story_number} · ` : "";
+            return `<option value="${sess.id}" data-snum="${sess.session_number}" ${String(selectedSessionId) === String(sess.id) ? "selected" : ""}>${prefix}Sesión ${sess.session_number}: ${escapeHtml(sess.title)}</option>`;
+          }).join("")}
         </select>
       </div>
       <div class="field">
-        <label for="s-order">Orden dentro de la partida</label>
+        <label for="s-order">Orden dentro de la sesión</label>
         <input id="s-order" type="number" min="1" value="${sc.scene_order || 1}" />
       </div>
       <div class="field">
