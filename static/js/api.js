@@ -127,9 +127,19 @@ export const api = {
   uploadAudio: (filename, data_url) =>
     request("/api/audio/upload", { method: "POST", body: { filename, data_url } }),
 
-  // Cronómetro de la Noche / Alba
+  // Cronómetro de la Noche / Alba y Astronomía
   patchChronicleClock: (cid, payload) =>
     request(`/api/chronicles/${cid}/clock`, { method: "PATCH", body: payload }),
+  getAstronomy: ({ date, lat, lon, tz, twilight } = {}) => {
+    const params = new URLSearchParams();
+    if (date) params.set("date", String(date));
+    if (lat !== undefined && lat !== null) params.set("lat", String(lat));
+    if (lon !== undefined && lon !== null) params.set("lon", String(lon));
+    if (tz !== undefined && tz !== null) params.set("tz", String(tz));
+    if (twilight) params.set("twilight", String(twilight));
+    const qs = params.toString();
+    return request(qs ? `/api/astronomy?${qs}` : "/api/astronomy");
+  },
 
   // Pines interactivos del mapa
   createMapPin: (cid, payload) =>

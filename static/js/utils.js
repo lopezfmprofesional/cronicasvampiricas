@@ -71,6 +71,141 @@ export const VDA20_ROADS = [
   "Camino del Diablo",
 ];
 
+export const V20_PATHS = [
+  "Humanidad",
+  "Senda de la Sangre",
+  "Senda de los Huesos",
+  "Senda de Caín",
+  "Senda de los Cátaros",
+  "Senda de la Muerte y el Alma",
+  "Senda del Corazón Feral",
+  "Senda de la Armonía",
+  "Senda de los Honorables Acuerdos",
+  "Senda de Lilith",
+  "Senda de la Metamorfosis",
+  "Senda de la Noche",
+  "Senda de la Paradoja",
+  "Senda del Poder y la Voz Interior",
+  "Senda de Tifón",
+  "Senda de las Revelaciones Perversas",
+];
+
+export function getPathsForEdition(edition) {
+  if (edition === "VDA20") return VDA20_ROADS;
+  if (edition === "V20") return V20_PATHS;
+  return [];
+}
+
+export const ADVANTAGE_KINDS = ["Trasfondo", "Ventaja / Mérito", "Defecto"];
+
+export const ADVANTAGE_CATALOG = {
+  V5: {
+    Trasfondo: [
+      "Aliados", "Contactos", "Fama", "Influencia", "Máscara", "Mawla",
+      "Rebaño", "Recursos", "Refugio", "Retenedores", "Estatus", "Lingüística",
+      "Aspecto", "Física (Belleza / Presencia)", "Herrero de Sangre",
+    ],
+    "Ventaja / Mérito": [
+      "Alta Tolerancia", "Bilingüe / Lingüística", "Bueno/a con los Animales",
+      "Carisma Natural", "Comedor de Sangre", "Contacto Útil", "Deslumbrante",
+      "Dotes de Mando", "Estómago de Hierro", "Hogar Seguro", "Lazos de Sangre Débil",
+      "Mente Despejada", "Oído Agudo", "Refugio Blindado", "Resiliencia Nocturna",
+      "Sabueso de Sangre", "Sentido Común", "Voz Cautivadora",
+    ],
+    Defecto: [
+      "Adversario", "Alimento Exclusivo", "Aspecto Repulsivo", "Buscado",
+      "Compulsión Persistente", "Conocido por los Cazadores", "Defecto de Refugio",
+      "Despreciado", "Enemigo", "Exclusión de Presa", "Fobia", "Infamia",
+      "Maldición Ancestral", "Mala Reputación", "Pobre / Sin Recursos",
+      "Presa Difícil", "Secuela Física", "Secretos Oscuros", "Sospechoso", "Vigilado",
+    ],
+  },
+  V20: {
+    Trasfondo: [
+      "Aliados", "Contactos", "Dominio", "Fama", "Generación", "Influencia",
+      "Mentor", "Rebaño", "Recursos", "Refugio", "Retenedores", "Identidad Alternativa",
+      "Estatus", "Edad", "Arsenal", "Manada", "Rituales", "Tierra Natal",
+    ],
+    "Ventaja / Mérito": [
+      "Afortunado", "Ambidiestro", "Aura Inocente", "Bebedor de Comida",
+      "Bueno con los Animales", "Calma", "Concentración", "Código de Honor",
+      "Corazón de Hierro", "Deuda de Vida", "Digestión Rápida", "Dotes de Mando",
+      "Eficacia Digestiva", "Equilibrio Perfecto", "Inofensivo", "Lazo Roto",
+      "Lenguaje Corporal", "Memoria Eidética", "Oído Agudo", "Paciencia",
+      "Protección de la Torre", "Rubor de Salud", "Sentido Común", "Voluntad de Hierro",
+    ],
+    Defecto: [
+      "Adicción", "Alimento Exclusivo", "Alergia", "Amnesia", "Aura Perturbadora",
+      "Ciego / Tuerto", "Cojera", "Conocido por el Sabbat", "Corazón Blando",
+      "Cursed / Maldito", "Cuerpo Seco", "Despreciado", "Enemigo", "Enfermedad Contagiosa",
+      "Exclusión de Presa", "Fobia", "Garganta Estrecha", "Herida Permanente",
+      "Huesos Frágiles", "Infamia", "Mala Reputación", "Maldición de Sangre",
+      "Marca del Depredador", "Mudo", "Pesadillas", "Presa Difícil",
+      "Rechazo a la Cruz", "Secreto Oscuro", "Sire Cruel", "Sordo",
+      "Toque del Frío", "Venganza", "Vigilado por la Inquisición",
+    ],
+  },
+  VDA20: {
+    Trasfondo: [
+      "Aliados", "Contactos", "Dominio / Feudo", "Fama", "Generación", "Influencia",
+      "Mentor", "Rebaño", "Recursos", "Refugio / Fortaleza", "Retenedores / Vasallos",
+      "Estatus en la Corte", "Rango Nobiliario", "Edad", "Biblioteca", "Manada",
+    ],
+    "Ventaja / Mérito": [
+      "Afortunado", "Ambidiestro", "Amor Verdadero", "Aura Inocente",
+      "Bendición de la Iglesia", "Caballero Ungido", "Concentración", "Código de Caballería",
+      "Corazón de Hierro", "Dotes de Mando", "Equilibrio Perfecto", "Fe Verdadera",
+      "Favor del Señor", "Hospitalidad Sagrada", "Idiomas", "Inofensivo",
+      "Memoria Eidética", "Oído Agudo", "Rubor de Salud", "Sentido Común",
+      "Vínculo con la Tierra", "Voluntad de Hierro",
+    ],
+    Defecto: [
+      "Adicción", "Alimento Exclusivo", "Analfabeto", "Aura Perturbadora",
+      "Buscado por la Inquisición", "Ciego / Tuerto", "Cojera", "Corazón Blando",
+      "Cuerpo Seco", "Deuda Feudal", "Enemigo Jurado", "Excomulgado",
+      "Exclusión de Presa", "Fobia", "Herejía Sospechada", "Herida de Guerra",
+      "Infamia", "Lepra / Aspecto Monstruoso", "Mala Reputación", "Maldición de Sangre",
+      "Mudo", "Pesadillas", "Presa Difícil", "Rechazo a la Cruz", "Repulsión al Ajo",
+      "Secreto Oscuro", "Sire Tiránico", "Sordo", "Venganza de Sangre", "Voto Incumplido",
+    ],
+  },
+};
+
+export function getAdvantageCatalog(edition, kind) {
+  const ed = edition === "VDA20" ? "VDA20" : edition === "V20" ? "V20" : "V5";
+  return ADVANTAGE_CATALOG[ed]?.[kind] || [];
+}
+
+export const TWILIGHT_LABELS = {
+  solar: "Solar (−0,8°)",
+  civil: "Civil (−6°)",
+  nautical: "Náutico (−12°)",
+  astronomical: "Astronómico (−18°)",
+};
+
+export const MONTHS_ES = [
+  "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
+  "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre",
+];
+
+const MONTHS_SHORT_ES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+
+export function formatSpanishDate(isoDate, { short = false } = {}) {
+  const m = String(isoDate || "").trim().match(/^(\d{1,4})-(\d{1,2})-(\d{1,2})$/);
+  if (!m) return String(isoDate || "");
+  const year = Number(m[1]);
+  const monthIdx = Math.max(0, Math.min(11, Number(m[2]) - 1));
+  const day = Number(m[3]);
+  if (short) return `${day} ${MONTHS_SHORT_ES[monthIdx]} ${year}`;
+  return `${day} de ${MONTHS_ES[monthIdx].toLowerCase()} de ${year}`;
+}
+
+export function formatDurationMinutes(mins) {
+  if (mins === null || mins === undefined || Number.isNaN(Number(mins))) return "—";
+  const m = Math.max(0, Math.round(Number(mins)));
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+}
+
 export function getClansForEdition(edition) {
   return edition === "VDA20" ? VDA20_CLANS : CLANS;
 }
@@ -392,7 +527,8 @@ export function normalizeTraits(rawTraits, edition = "V5") {
   let virtues = {};
   let specialties = [];
   let merits_flaws = "";
-  let road_name = edition === "VDA20" ? "Camino de la Humanidad" : "";
+  let advantages = [];
+  let road_name = edition === "VDA20" ? "Camino de la Humanidad" : edition === "V20" ? "Humanidad" : "";
   let court_title = "";
   let gear = [];
   let retainers = [];
@@ -401,13 +537,23 @@ export function normalizeTraits(rawTraits, edition = "V5") {
   let xp_log = [];
 
   // Retrocompatibilidad con formato plano antiguo { "Fuerza": 2, ... }
-  const isStructured = ("attributes" in src) || ("skills" in src) || ("virtues" in src) || ("specialties" in src) || ("merits_flaws" in src) || ("road_name" in src) || ("court_title" in src) || ("gear" in src) || ("retainers" in src) || ("xp_total" in src);
+  const isStructured = ("attributes" in src) || ("skills" in src) || ("virtues" in src) || ("specialties" in src) || ("merits_flaws" in src) || ("advantages" in src) || ("road_name" in src) || ("court_title" in src) || ("gear" in src) || ("retainers" in src) || ("xp_total" in src);
   if (isStructured) {
     attributes = { ...(src.attributes || {}) };
     skills = { ...(src.skills || {}) };
     virtues = { ...(src.virtues || {}) };
     specialties = Array.isArray(src.specialties) ? src.specialties.map((s) => ({ skill: s.skill || "", name: s.name || "" })) : [];
     merits_flaws = String(src.merits_flaws || "");
+    advantages = Array.isArray(src.advantages)
+      ? src.advantages
+          .filter((a) => a && typeof a === "object" && String(a.name || "").trim())
+          .map((a) => ({
+            name: String(a.name || "").trim(),
+            kind: String(a.kind || "Trasfondo").trim() || "Trasfondo",
+            rating: Math.max(1, Math.min(5, Number(a.rating) || 1)),
+            notes: String(a.notes || "").trim(),
+          }))
+      : [];
     if (src.road_name) road_name = String(src.road_name);
     if (src.court_title) court_title = String(src.court_title);
     gear = Array.isArray(src.gear) ? src.gear.map((g) => ({ ...g })) : [];
@@ -440,7 +586,7 @@ export function normalizeTraits(rawTraits, edition = "V5") {
     }
   }
 
-  return { attributes, skills, virtues, specialties, merits_flaws, road_name, court_title, gear, retainers, xp_total, xp_spent, xp_log };
+  return { attributes, skills, virtues, specialties, merits_flaws, advantages, road_name, court_title, gear, retainers, xp_total, xp_spent, xp_log };
 }
 
 export function getTraitValue(character, traitName, edition = "V5") {
@@ -572,7 +718,8 @@ export function renderCharacterTrackers(ch, edition, { compact = false } = {}) {
     healthBoxes += `<span class="tbox ${cls}" data-tracker-box="health" data-char-id="${ch.id}" title="Clic para ciclar daño de Salud (${classic ? "Vacío → / Contundente → X Letal → * Agravado" : "Vacío → / Superficial → X Agravado"})">${sym}</span>`;
   }
 
-  // Voluntad
+  // Voluntad (casillas de gasto/daño + fila permanente 1–10 editable cuando !compact)
+  const wpPermMax = Math.max(10, wMax);
   const wAgg = Math.min(wMax, ch.willpower_aggravated || 0);
   const wSup = Math.min(wMax - wAgg, ch.willpower_superficial || 0);
   let wpBoxes = "";
@@ -586,7 +733,23 @@ export function renderCharacterTrackers(ch, edition, { compact = false } = {}) {
       cls = "sup";
       sym = "/";
     }
-    wpBoxes += `<span class="tbox ${cls}" data-tracker-box="willpower" data-char-id="${ch.id}" title="Clic para ciclar daño de Voluntad">${sym}</span>`;
+    wpBoxes += `<span class="tbox ${cls}" data-tracker-box="willpower" data-char-id="${ch.id}" title="Clic para ciclar gasto/daño de Voluntad">${sym}</span>`;
+  }
+
+  let wpPermRow = "";
+  if (!compact) {
+    let wpDots = "";
+    for (let i = 1; i <= wpPermMax; i++) {
+      wpDots += `<span class="tbox circle ${i <= wMax ? "filled-wp" : ""}" data-tracker-set="willpower_max" data-value="${i}" data-char-id="${ch.id}" title="Fijar Voluntad permanente en ${i}">${i <= wMax ? "●" : ""}</span>`;
+    }
+    wpPermRow = `
+      <div class="wp-perm-strip">
+        <span class="wp-perm-label">Perm. (${wMax}/${wpPermMax})</span>
+        <div class="tracker-boxes">${wpDots}
+          <button class="btn btn-xs" data-tracker-delta="willpower_max" data-delta="-1" data-char-id="${ch.id}" title="Reducir Voluntad permanente">−</button>
+          <button class="btn btn-xs" data-tracker-delta="willpower_max" data-delta="1" data-char-id="${ch.id}" title="Subir Voluntad permanente (hasta 10+)">+</button>
+        </div>
+      </div>`;
   }
 
   // Recurso de sangre según edición
@@ -618,12 +781,15 @@ export function renderCharacterTrackers(ch, edition, { compact = false } = {}) {
       </div>`;
   }
 
-  // Humanidad / Camino / Manchas
+  // Humanidad / Senda / Camino / Manchas
   let humanityRow = "";
   if (!compact) {
     const hum = Math.max(0, Math.min(10, ch.humanity ?? 7));
     const stains = edition === "V5" ? Math.max(0, Math.min(10 - hum, ch.stains || 0)) : 0;
-    const humLabel = edition === "VDA20" ? "Camino" : "Humanidad";
+    const roadName = classic ? (normalizeTraits(ch.traits, edition).road_name || "") : "";
+    const isCustomPath = edition === "V20" && roadName && roadName !== "Humanidad";
+    const humLabel = edition === "VDA20" ? "Camino" : isCustomPath ? "Senda" : "Humanidad";
+    const humTitle = roadName ? `${humLabel}: ${roadName}` : humLabel;
     let humBoxes = "";
     for (let i = 0; i < 10; i++) {
       let cls = "circle";
@@ -634,7 +800,7 @@ export function renderCharacterTrackers(ch, edition, { compact = false } = {}) {
         cls += " stain";
         sym = "/";
       }
-      humBoxes += `<span class="tbox ${cls}" data-tracker-set="humanity" data-value="${i + 1}" data-char-id="${ch.id}" title="${humLabel} ${i + 1}">${sym}</span>`;
+      humBoxes += `<span class="tbox ${cls}" data-tracker-set="humanity" data-value="${i + 1}" data-char-id="${ch.id}" title="${escapeHtml(humTitle)} ${i + 1}">${sym}</span>`;
     }
     const stainsCtrl = edition === "V5"
       ? `<span class="tracker-mini-controls" style="margin-left:4px">
@@ -645,7 +811,7 @@ export function renderCharacterTrackers(ch, edition, { compact = false } = {}) {
       : "";
     humanityRow = `
       <div class="tracker-row">
-        <span class="tracker-label">${humLabel}</span>
+        <span class="tracker-label" title="${escapeHtml(humTitle)}">${humLabel}</span>
         <div class="tracker-boxes">${humBoxes}${stainsCtrl}</div>
       </div>`;
   }
@@ -658,10 +824,13 @@ export function renderCharacterTrackers(ch, edition, { compact = false } = {}) {
           <button class="btn btn-xs" data-tracker-reset="health" data-char-id="${ch.id}" title="Limpiar daño de Salud">↺</button>
         </div>
       </div>
-      <div class="tracker-row">
+      <div class="tracker-row tracker-row-wp">
         <span class="tracker-label">Voluntad</span>
-        <div class="tracker-boxes">${wpBoxes}
-          <button class="btn btn-xs" data-tracker-reset="willpower" data-char-id="${ch.id}" title="Limpiar daño de Voluntad">↺</button>
+        <div class="wp-track-col">
+          ${wpPermRow}
+          <div class="tracker-boxes">${wpBoxes}
+            <button class="btn btn-xs" data-tracker-reset="willpower" data-char-id="${ch.id}" title="Limpiar gasto/daño de Voluntad">↺</button>
+          </div>
         </div>
       </div>
       ${bloodRow}

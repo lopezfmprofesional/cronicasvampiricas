@@ -57,7 +57,8 @@ export function exportCharacterMarkdown(ch, edition = "V5", hideSecrets = true) 
     lines.push(`- **Humanidad:** ${ch.humanity ?? 7} | **Manchas:** ${ch.stains || 0}`);
   } else {
     lines.push(`- **Reserva de Sangre:** ${ch.blood_pool ?? 0}/${ch.blood_pool_max ?? 10}`);
-    lines.push(`- **${edition === "VDA20" ? `Camino (${traits.road_name || "Humanidad"})` : "Humanidad / Senda"}:** ${ch.humanity ?? 7}`);
+    const pName = traits.road_name || (edition === "VDA20" ? "Camino de la Humanidad" : "Humanidad");
+    lines.push(`- **${edition === "VDA20" ? `Camino (${pName})` : pName === "Humanidad" ? "Humanidad" : `Senda (${pName})`}:** ${ch.humanity ?? 7}`);
   }
   lines.push("");
 
@@ -100,9 +101,14 @@ export function exportCharacterMarkdown(ch, edition = "V5", hideSecrets = true) 
     lines.push("");
   }
 
-  if (traits.merits_flaws) {
+  if (traits.advantages.length || traits.merits_flaws) {
     lines.push("## Ventajas, Trasfondos y Defectos");
-    lines.push(traits.merits_flaws);
+    for (const a of traits.advantages) {
+      lines.push(`- **[${a.kind}] ${a.name}** (${a.rating}/5)${a.notes ? ` — ${a.notes}` : ""}`);
+    }
+    if (traits.merits_flaws) {
+      lines.push(traits.advantages.length ? `\n${traits.merits_flaws}` : traits.merits_flaws);
+    }
     lines.push("");
   }
   if (ch.touchstones) {
@@ -122,7 +128,7 @@ export function exportCharacterMarkdown(ch, edition = "V5", hideSecrets = true) 
 
 export function exportSessionMarkdown(session, scenes = [], hideSecrets = true) {
   const lines = [];
-  lines.push(`# Sesión ${session.session_number}: ${session.title}`);
+  lines.push(`# Partida ${session.session_number}: ${session.title}`);
   lines.push("");
   if (session.play_date || session.in_game_date) {
     lines.push(`- **Fecha real:** ${session.play_date || "—"} | **Fecha en juego:** ${session.in_game_date || "—"}`);
@@ -144,7 +150,11 @@ export function exportSessionMarkdown(session, scenes = [], hideSecrets = true) 
     lines.push(session.next_hooks);
     lines.push("");
   }
-  const linked = scenes.filter((s) => s.session_number === session.session_number && (!hideSecrets || !s.is_secret));
+  const linked = scenes.filter(
+    (s) =>
+      (s.session_id ? s.session_id === session.id : s.session_number === session.session_number) &&
+      (!hideSecrets || !s.is_secret),
+  );
   if (linked.length) {
     lines.push("## Escenas");
     for (const s of linked) {
@@ -212,10 +222,18 @@ export function exportChronicleMarkdown(overview, hideSecrets = true) {
 
   const sessions = (overview.sessions || []).filter((s) => !hideSecrets || !s.is_secret);
   if (sessions.length) {
-    lines.push("## Diario de Sesiones");
+    lines.push("## Partidas y Escenas");
     for (const s of sessions) {
-      lines.push(`### Sesión ${s.session_number}: ${s.title}${s.xp_awarded ? ` (+${s.xp_awarded} PX)` : ""}`);
+      lines.push(`### Partida ${s.session_number}: ${s.title}${s.xp_awarded ? ` (+${s.xp_awarded} PX)` : ""}`);
       if (s.recap) lines.push(s.recap);
+      const linked = (overview.scenes || []).filter(
+        (sc) =>
+          (sc.session_id ? sc.session_id === s.id : sc.session_number === s.session_number) &&
+          (!hideSecrets || !sc.is_secret),
+      );
+      for (const sc of linked) {
+        lines.push(`- **Escena ${sc.scene_order}: ${sc.title}** (${sc.status})${sc.location ? ` — ${sc.location}` : ""}`);
+      }
       lines.push("");
     }
   }

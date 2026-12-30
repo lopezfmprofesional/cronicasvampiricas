@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import db, dice
+from . import astronomy, db, dice
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
@@ -324,6 +324,25 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
         try:
             if path == "/api/health":
                 self._send_json({"status": "ok"})
+                return
+
+            if path == "/api/astronomy":
+                qs = parse_qs(parsed.query)
+                date_str = qs.get("date", ["2026-11-14"])[0]
+                try:
+                    lat = float(qs.get("lat", ["40.4168"])[0])
+                    lon = float(qs.get("lon", ["-3.7038"])[0])
+                    tz = float(qs.get("tz", ["1.0"])[0])
+                except ValueError:
+                    self._send_error_json("Coordenadas o zona horaria inválidas.", HTTPStatus.BAD_REQUEST)
+                    return
+                twilight = qs.get("twilight", ["civil"])[0]
+                try:
+                    astro = astronomy.calculate_night_astronomy(date_str, lat, lon, tz, twilight)
+                except ValueError as exc:
+                    self._send_error_json(str(exc), HTTPStatus.BAD_REQUEST)
+                    return
+                self._send_json({"astronomy": astro, "presets": astronomy.PRESET_LOCATIONS})
                 return
 
             if path == "/api/chronicles":

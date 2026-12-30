@@ -2,7 +2,18 @@
 
 import { api } from "./api.js";
 import { state, getEdition, getCharacters, getScenes, getKeyPoints } from "./state.js";
-import { escapeHtml, editionLabel, editionBadgeClass, parseTimeToMinutes, formatMinutesToTime, minutesUntilDawn } from "./utils.js";
+import {
+  escapeHtml,
+  editionLabel,
+  editionBadgeClass,
+  parseTimeToMinutes,
+  formatMinutesToTime,
+  minutesUntilDawn,
+  TWILIGHT_LABELS,
+  MONTHS_ES,
+  formatSpanishDate,
+  formatDurationMinutes,
+} from "./utils.js";
 import { openGeneratorModal } from "./generators.js";
 import { renderDashboard } from "./views/dashboard.js";
 import { renderCharactersView } from "./views/characters.js";
@@ -84,9 +95,9 @@ export function refreshDiceDrawer() {
 }
 
 export function navigate(view) {
-  state.activeView = view;
+  state.activeView = view === "sessions" ? "scenes" : view;
   document.querySelectorAll("#main-nav .nav-item").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.view === view);
+    btn.classList.toggle("active", btn.dataset.view === state.activeView);
   });
   document.getElementById("sidebar").classList.remove("open");
   renderActiveView();
@@ -182,22 +193,84 @@ function renderNightClockPill() {
   const nCount = ch.night_count || 1;
   const nTime = ch.night_time || "22:00";
   const dTime = ch.dawn_time || "06:00";
+  const dateShort = ch.in_game_date ? formatSpanishDate(ch.in_game_date, { short: true }) : "";
+  const loc = ch.location_name || "Madrid";
+  const twLabel = TWILIGHT_LABELS[ch.twilight_type || "civil"] || "Civil (−6°)";
   const left = minutesUntilDawn(nTime, dTime);
   const warn = left >= 0 && left <= 60;
   const past = left < 0;
-  txt.textContent = `Noche ${nCount} · ${nTime}${warn ? ` · ☀ ${left}m` : past ? " · ¡ALBA!" : ""}`;
+  txt.textContent = `Noche ${nCount}${dateShort ? ` · ${dateShort}` : ""} · ${nTime}${warn ? ` · ☀ ${left}m` : past ? " · ¡ALBA!" : ""}`;
+  pill.title = `${loc} · ${twLabel} · Alba: ${dTime} (clic para configurar)`;
   pill.classList.toggle("dawn-warning", warn || past);
 }
 
-function openNightClockModal() {
+async function openNightClockModal() {
   const ch = state.overview?.chronicle;
   if (!ch) return;
   const edition = getEdition();
 
+  let presets = [];
+  let astro = null;
+  const parseDateParts = (iso) => {
+    const m = String(iso || "2026-11-14").match(/^(\d{1,4})-(\d{1,2})-(\d{1,2})$/);
+    if (!m) return { year: 2026, month: 11, day: 14 };
+    return { year: Number(m[1]), month: Number(m[2]), day: Number(m[3]) };
+  };
+  const buildIsoDate = (y, m, d) => {
+    const yy = Math.max(1, Math.min(9999, Number(y) || 2026));
+    const mm = Math.max(1, Math.min(12, Number(m) || 1));
+    const maxDay = new Date(Date.UTC(2000, mm, 0)).getUTCDate();
+    const dd = Math.max(1, Math.min(maxDay === 29 && mm === 2 && !((yy % 4 === 0 && yy % 100 !== 0) || yy % 400 === 0) ? 28 : maxDay, Number(d) || 1));
+    return `${String(yy).padStart(4, "0")}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
+  };
+
+  let draft = {
+    location_name: ch.location_name || "Madrid",
+    latitude: ch.latitude ?? 40.4168,
+    longitude: ch.longitude ?? -3.7038,
+    tz_offset: ch.tz_offset ?? 1.0,
+    in_game_date: ch.in_game_date || "2026-11-14",
+    twilight_type: ch.twilight_type || "civil",
+    night_count: ch.night_count || 1,
+    night_time: ch.night_time || "22:00",
+    dawn_time: ch.dawn_time || "06:00",
+  };
+
+  const fetchAstro = async () => {
+    try {
+      const res = await api.getAstronomy({
+        date: draft.in_game_date,
+        lat: draft.latitude,
+        lon: draft.longitude,
+        tz: draft.tz_offset,
+        twilight: draft.twilight_type,
+      });
+      astro = res.astronomy;
+      if (Array.isArray(res.presets) && res.presets.length) presets = res.presets;
+      return astro;
+    } catch (err) {
+      showToast(err.message, "error");
+      return null;
+    }
+  };
+
   const saveClock = async (patch) => {
     try {
       const updated = await api.patchChronicleClock(ch.id, patch);
+      if (updated.astronomy) astro = updated.astronomy;
       state.overview.chronicle = { ...state.overview.chronicle, ...updated };
+      delete state.overview.chronicle.astronomy;
+      draft = {
+        location_name: state.overview.chronicle.location_name || "Madrid",
+        latitude: state.overview.chronicle.latitude ?? 40.4168,
+        longitude: state.overview.chronicle.longitude ?? -3.7038,
+        tz_offset: state.overview.chronicle.tz_offset ?? 1.0,
+        in_game_date: state.overview.chronicle.in_game_date || "2026-11-14",
+        twilight_type: state.overview.chronicle.twilight_type || "civil",
+        night_count: state.overview.chronicle.night_count || 1,
+        night_time: state.overview.chronicle.night_time || "22:00",
+        dawn_time: state.overview.chronicle.dawn_time || "06:00",
+      };
       renderNightClockPill();
       return updated;
     } catch (err) {
@@ -206,67 +279,251 @@ function openNightClockModal() {
     }
   };
 
+  const renderTableHtml = () => {
+    if (!astro || !astro.bands) return `<div class="muted" style="font-size:0.82rem">Calculando efemérides solares…</div>`;
+    const order = ["solar", "civil", "nautical", "astronomical"];
+    return `
+      ${astro.warning ? `<div class="outcome-banner bestial_failure" style="margin-bottom:8px;font-size:0.82rem">⚠ ${escapeHtml(astro.warning)} (Se usa respaldo ${escapeHtml(TWILIGHT_LABELS[astro.fallback_type] || astro.fallback_type)} para el reloj activo).</div>` : ""}
+      <table class="astro-table">
+        <thead>
+          <tr>
+            <th>Tipo de oscuridad</th>
+            <th>Ángulo</th>
+            <th>Anochecer (${escapeHtml(formatSpanishDate(astro.date, { short: true }))})</th>
+            <th>Amanecer (${escapeHtml(formatSpanishDate(astro.next_date, { short: true }))})</th>
+            <th>Duración</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${order.map((k) => {
+            const b = astro.bands[k];
+            const active = k === draft.twilight_type;
+            return `
+              <tr class="${active ? "astro-active" : ""}" data-pick-tw="${k}" title="${escapeHtml(b.description || "")}">
+                <td><strong>${escapeHtml(b.label)}</strong>${active ? ` <span class="badge badge-gold" style="font-size:0.65rem">Activo</span>` : ""}</td>
+                <td class="mono muted">${b.angle.toFixed(1)}°</td>
+                <td class="mono">${b.dusk ? escapeHtml(b.dusk) : `<span class="muted">Noche blanca</span>`}</td>
+                <td class="mono">${b.dawn ? escapeHtml(b.dawn) : `<span class="muted">Noche blanca</span>`}</td>
+                <td class="mono">${b.night_duration_minutes !== null ? formatDurationMinutes(b.night_duration_minutes) : "—"}</td>
+              </tr>`;
+          }).join("")}
+        </tbody>
+      </table>`;
+  };
+
   const renderBody = (root) => {
-    const cur = state.overview.chronicle;
-    const left = minutesUntilDawn(cur.night_time || "22:00", cur.dawn_time || "06:00");
+    const dp = parseDateParts(draft.in_game_date);
+    const left = minutesUntilDawn(draft.night_time || "22:00", draft.dawn_time || "06:00");
     const statusText = left < 0
       ? "⚠ ¡Ha amanecido! Busca refugio de inmediato."
       : left <= 60
-        ? `⚠ Faltan ${left} min para el alba (${cur.dawn_time}).`
-        : `Faltan ${Math.floor(left / 60)}h ${left % 60}m para el alba (${cur.dawn_time}).`;
+        ? `⚠ Faltan ${left} min para el alba (${draft.dawn_time}).`
+        : `Faltan ${Math.floor(left / 60)}h ${left % 60}m para el alba (${draft.dawn_time}).`;
+
+    const presetOptions = presets.map((p) => {
+      const selected = p.name.toLowerCase() === String(draft.location_name || "").toLowerCase();
+      return `<option value="${escapeHtml(p.id)}" ${selected ? "selected" : ""}>${escapeHtml(p.name)} (${escapeHtml(p.country)})</option>`;
+    }).join("");
 
     root.innerHTML = `
-      <div class="outcome-banner ${left <= 60 ? "bestial_failure" : "success"}" style="text-align:center;margin-bottom:14px">
-        <div class="mono" style="font-size:1.65rem;font-weight:700">Noche ${cur.night_count || 1} — ${escapeHtml(cur.night_time || "22:00")}</div>
-        <div style="font-size:0.84rem;margin-top:3px">${escapeHtml(statusText)}</div>
+      <div class="outcome-banner ${left <= 60 ? "bestial_failure" : "success"}" style="text-align:center;margin-bottom:12px">
+        <div class="mono" style="font-size:1.55rem;font-weight:700">
+          Noche ${draft.night_count} — ${escapeHtml(draft.night_time)}
+        </div>
+        <div style="font-size:0.86rem;color:var(--gold);margin-top:2px">
+          ${escapeHtml(draft.location_name)} · ${escapeHtml(formatSpanishDate(draft.in_game_date))} · ${escapeHtml(TWILIGHT_LABELS[draft.twilight_type] || "Civil (−6°)")}
+        </div>
+        <div style="font-size:0.82rem;margin-top:3px">${escapeHtml(statusText)}</div>
       </div>
 
-      <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-bottom:16px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-bottom:14px">
         <button type="button" class="btn btn-sm" data-add-min="15">+15 min</button>
         <button type="button" class="btn btn-sm" data-add-min="30">+30 min</button>
         <button type="button" class="btn btn-sm btn-gold" data-add-min="60">+1 hora</button>
         <button type="button" class="btn btn-sm btn-gold" data-add-min="120">+2 horas</button>
-        <button type="button" class="btn btn-sm btn-crimson" id="nc-next-night">☽ Siguiente noche (21:00)</button>
+        <button type="button" class="btn btn-sm" id="nc-goto-dusk" title="Situar la hora en el anochecer real de hoy">🌆 Ir al anochecer</button>
+        <button type="button" class="btn btn-sm btn-crimson" id="nc-next-night">☽ Siguiente noche</button>
       </div>
 
-      <form id="nc-form" class="form-grid" style="grid-template-columns:repeat(3,1fr)">
+      <div class="sheet-section" style="margin-bottom:12px">
+        <div class="sheet-section-header">
+          <h3>Localidad, Fecha y Tipo de Crepúsculo</h3>
+          <span class="muted" style="font-size:0.74rem">Pulsa una fila de la tabla para cambiar el tipo de alba/ocaso</span>
+        </div>
+        <div class="form-grid" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:10px">
+          <div class="field" style="grid-column:span 2">
+            <label for="nc-preset">Ciudad predefinida</label>
+            <select id="nc-preset">
+              <option value="">Personalizada…</option>
+              ${presetOptions}
+            </select>
+          </div>
+          <div class="field" style="grid-column:span 2">
+            <label for="nc-loc">Nombre de localidad</label>
+            <input id="nc-loc" value="${escapeHtml(draft.location_name)}" placeholder="Ej: Madrid, Toledo, Praga…" />
+          </div>
+          <div class="field">
+            <label for="nc-lat">Latitud (°)</label>
+            <input id="nc-lat" type="number" step="0.0001" min="-90" max="90" value="${draft.latitude}" />
+          </div>
+          <div class="field">
+            <label for="nc-lon">Longitud (°)</label>
+            <input id="nc-lon" type="number" step="0.0001" min="-180" max="180" value="${draft.longitude}" />
+          </div>
+          <div class="field">
+            <label for="nc-tz">UTC (h)</label>
+            <input id="nc-tz" type="number" step="0.5" min="-12" max="14" value="${draft.tz_offset}" />
+          </div>
+          <div class="field">
+            <label for="nc-tw">Tipo de oscuridad</label>
+            <select id="nc-tw">
+              <option value="solar" ${draft.twilight_type === "solar" ? "selected" : ""}>Solar (−0,8°)</option>
+              <option value="civil" ${draft.twilight_type === "civil" ? "selected" : ""}>Civil (−6°)</option>
+              <option value="nautical" ${draft.twilight_type === "nautical" ? "selected" : ""}>Náutico (−12°)</option>
+              <option value="astronomical" ${draft.twilight_type === "astronomical" ? "selected" : ""}>Astronómico (−18°)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="nc-day">Día</label>
+            <input id="nc-day" type="number" min="1" max="31" value="${dp.day}" />
+          </div>
+          <div class="field" style="grid-column:span 2">
+            <label for="nc-month">Mes</label>
+            <select id="nc-month">
+              ${MONTHS_ES.map((name, i) => `<option value="${i + 1}" ${dp.month === i + 1 ? "selected" : ""}>${name}</option>`).join("")}
+            </select>
+          </div>
+          <div class="field">
+            <label for="nc-year">Año (1–9999)</label>
+            <input id="nc-year" type="number" min="1" max="9999" value="${dp.year}" />
+          </div>
+        </div>
+        <div id="nc-astro-table-wrap">${renderTableHtml()}</div>
+      </div>
+
+      <form id="nc-form" class="form-grid" style="grid-template-columns:repeat(3,minmax(0,1fr))">
         <div class="field">
           <label>Noche #</label>
-          <input id="nc-count" type="number" min="1" value="${cur.night_count || 1}" />
+          <input id="nc-count" type="number" min="1" value="${draft.night_count}" />
         </div>
         <div class="field">
           <label>Hora actual</label>
-          <input id="nc-time" type="time" value="${escapeHtml(cur.night_time || "22:00")}" />
+          <input id="nc-time" type="time" value="${escapeHtml(draft.night_time)}" />
         </div>
         <div class="field">
-          <label>Hora del alba</label>
-          <input id="nc-dawn" type="time" value="${escapeHtml(cur.dawn_time || "06:00")}" />
+          <label>Hora del alba (calculada o manual)</label>
+          <input id="nc-dawn" type="time" value="${escapeHtml(draft.dawn_time)}" />
         </div>
-        <div class="form-footer form-full" style="justify-content:space-between">
+        <div class="form-footer form-full" style="justify-content:space-between;flex-wrap:wrap">
           <button type="button" class="btn btn-sm btn-ghost" id="nc-wakeup-roll">
             ${edition === "V5" ? "⚄ Despertar (Enardecimiento)" : "ℹ Despertar (−1 Sangre)"}
           </button>
-          <button type="submit" class="btn btn-sm btn-crimson">Guardar hora</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn btn-sm" id="nc-recalc">↻ Recalcular tabla</button>
+            <button type="submit" class="btn btn-sm btn-crimson">Guardar configuración</button>
+          </div>
         </div>
       </form>`;
 
+    const syncDraftFromForm = () => {
+      draft.location_name = root.querySelector("#nc-loc").value.trim() || "Madrid";
+      draft.latitude = Number(root.querySelector("#nc-lat").value);
+      draft.longitude = Number(root.querySelector("#nc-lon").value);
+      draft.tz_offset = Number(root.querySelector("#nc-tz").value);
+      draft.twilight_type = root.querySelector("#nc-tw").value;
+      draft.in_game_date = buildIsoDate(
+        root.querySelector("#nc-year").value,
+        root.querySelector("#nc-month").value,
+        root.querySelector("#nc-day").value,
+      );
+      draft.night_count = Math.max(1, Number(root.querySelector("#nc-count").value) || 1);
+      draft.night_time = root.querySelector("#nc-time").value || "22:00";
+      draft.dawn_time = root.querySelector("#nc-dawn").value || "06:00";
+    };
+
+    const previewAstro = async ({ syncDawn = false } = {}) => {
+      syncDraftFromForm();
+      const res = await fetchAstro();
+      if (res && syncDawn) {
+        draft.dawn_time = res.effective_dawn;
+      }
+      renderBody(root);
+    };
+
+    root.querySelector("#nc-preset")?.addEventListener("change", async (e) => {
+      const p = presets.find((x) => x.id === e.target.value);
+      if (!p) return;
+      draft.location_name = p.name;
+      draft.latitude = p.lat;
+      draft.longitude = p.lon;
+      draft.tz_offset = p.tz_offset;
+      const res = await fetchAstro();
+      if (res) draft.dawn_time = res.effective_dawn;
+      renderBody(root);
+    });
+
+    ["#nc-lat", "#nc-lon", "#nc-tz", "#nc-day", "#nc-month", "#nc-year", "#nc-tw"].forEach((sel) => {
+      root.querySelector(sel)?.addEventListener("change", () => previewAstro({ syncDawn: true }));
+    });
+    root.querySelector("#nc-recalc")?.addEventListener("click", () => previewAstro({ syncDawn: true }));
+
+    root.querySelectorAll("[data-pick-tw]").forEach((row) => {
+      row.addEventListener("click", () => {
+        syncDraftFromForm();
+        draft.twilight_type = row.dataset.pickTw;
+        if (astro) {
+          const band = astro.bands[draft.twilight_type];
+          draft.dawn_time = band?.dawn || astro.effective_dawn;
+        }
+        renderBody(root);
+      });
+    });
+
     root.querySelectorAll("[data-add-min]").forEach((btn) => {
       btn.addEventListener("click", async () => {
+        syncDraftFromForm();
         const mins = Number(btn.dataset.addMin);
-        const curMin = parseTimeToMinutes(cur.night_time || "22:00");
+        const curMin = parseTimeToMinutes(draft.night_time || "22:00");
         const nextTime = formatMinutesToTime(curMin + mins);
         await saveClock({ night_time: nextTime });
         renderBody(root);
       });
     });
 
-    root.querySelector("#nc-next-night").addEventListener("click", async () => {
-      await saveClock({ night_count: (cur.night_count || 1) + 1, night_time: "21:00" });
-      showToast("Comienza una nueva noche.", "success");
+    root.querySelector("#nc-goto-dusk")?.addEventListener("click", async () => {
+      syncDraftFromForm();
+      const res = await fetchAstro();
+      if (!res) return;
+      await saveClock({
+        location_name: draft.location_name,
+        latitude: draft.latitude,
+        longitude: draft.longitude,
+        tz_offset: draft.tz_offset,
+        in_game_date: draft.in_game_date,
+        twilight_type: draft.twilight_type,
+        night_time: res.effective_dusk,
+        dawn_time: res.effective_dawn,
+      });
+      showToast(`Hora situada al anochecer (${res.effective_dusk}).`, "success");
       renderBody(root);
     });
 
-    root.querySelector("#nc-wakeup-roll").addEventListener("click", () => {
+    root.querySelector("#nc-next-night")?.addEventListener("click", async () => {
+      syncDraftFromForm();
+      await saveClock({
+        location_name: draft.location_name,
+        latitude: draft.latitude,
+        longitude: draft.longitude,
+        tz_offset: draft.tz_offset,
+        in_game_date: draft.in_game_date,
+        twilight_type: draft.twilight_type,
+        advance_night: true,
+      });
+      showToast("Comienza una nueva noche con horarios astronómicos actualizados.", "success");
+      renderBody(root);
+    });
+
+    root.querySelector("#nc-wakeup-roll")?.addEventListener("click", () => {
       closeModal();
       if (edition === "V5") {
         openDiceDrawer({ mode: "v5_rouse", label: "Despertar nocturno" });
@@ -275,19 +532,34 @@ function openNightClockModal() {
       }
     });
 
-    root.querySelector("#nc-form").addEventListener("submit", async (e) => {
+    root.querySelector("#nc-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
-      await saveClock({
-        night_count: Number(root.querySelector("#nc-count").value) || 1,
-        night_time: root.querySelector("#nc-time").value || "22:00",
-        dawn_time: root.querySelector("#nc-dawn").value || "06:00",
+      syncDraftFromForm();
+      const updated = await saveClock({
+        location_name: draft.location_name,
+        latitude: draft.latitude,
+        longitude: draft.longitude,
+        tz_offset: draft.tz_offset,
+        in_game_date: draft.in_game_date,
+        twilight_type: draft.twilight_type,
+        night_count: draft.night_count,
+        night_time: draft.night_time,
+        dawn_time: draft.dawn_time,
       });
-      showToast("Reloj de la noche actualizado.", "success");
-      renderBody(root);
+      if (updated) {
+        showToast("Reloj astronómico guardado.", "success");
+        renderBody(root);
+      }
     });
   };
 
-  openModal("Cronómetro de la Noche y Alba", "", { onMount: renderBody });
+  openModal("Reloj Astronómico de la Noche y Alba", `<div class="loading-state">Calculando efemérides…</div>`, {
+    onMount: async (root) => {
+      document.getElementById("modal-card").classList.add("modal-wide");
+      await fetchAstro();
+      renderBody(root);
+    },
+  });
 }
 
 export function renderActiveView() {
@@ -412,8 +684,9 @@ async function handleTrackerInteraction(ev) {
     const field = target.dataset.trackerDelta;
     const delta = Number(target.dataset.delta);
     const current = Number(ch[field] || 0);
-    const max = field === "blood_pool" ? (ch.blood_pool_max || 50) : field === "stains" ? 10 : 10;
-    patch = { [field]: Math.max(0, Math.min(max, current + delta)) };
+    const min = field === "willpower_max" || field === "health_max" ? 1 : 0;
+    const max = field === "blood_pool" ? (ch.blood_pool_max || 50) : field === "willpower_max" ? 15 : field === "health_max" ? 20 : 10;
+    patch = { [field]: Math.max(min, Math.min(max, current + delta)) };
   } else if (target.dataset.trackerReset === "health") {
     patch = { health_superficial: 0, health_aggravated: 0, health_bashing: 0 };
   } else if (target.dataset.trackerReset === "willpower") {
@@ -587,12 +860,23 @@ function handleGlobalSearch(query) {
       });
     }
   }
+  for (const sess of (state.overview.sessions || []).filter((x) => !state.hideSecrets || !x.is_secret)) {
+    const hay = `${sess.title} ${sess.recap} ${sess.highlights} ${sess.in_game_date}`.toLowerCase();
+    if (hay.includes(q)) {
+      hits.push({
+        label: sess.title,
+        sub: `Partida ${sess.session_number}${sess.in_game_date ? ` · ${sess.in_game_date}` : ""}`,
+        kind: "Partida",
+        action: () => navigate("scenes"),
+      });
+    }
+  }
   for (const s of getScenes()) {
     const hay = `${s.title} ${s.location} ${s.summary} ${s.objectives}`.toLowerCase();
     if (hay.includes(q)) {
       hits.push({
         label: s.title,
-        sub: `Sesión ${s.session_number} · ${s.location || ""}`,
+        sub: `Partida ${s.session_number} · ${s.location || ""}`,
         kind: "Escena",
         action: () => navigate("scenes"),
       });

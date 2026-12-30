@@ -698,6 +698,219 @@ class TestDatabaseAndAPI(unittest.TestCase):
                 target = (js_file.parent / rel).resolve()
                 self.assertTrue(target.exists(), f"Import roto en {js_file}: {rel} -> {target}")
 
+    def test_willpower_10_v20_paths_advantages_hierarchy_and_astronomy_api(self):
+        import sqlite3
+
+        # 1. Crear crónica V20 y personaje con Voluntad 10, Senda y Ventajas 1–5
+        st, _, ch = self._req("POST", "/api/chronicles", {"title": "Barcelona V20", "edition": "V20"})
+        self.assertEqual(st, 201)
+        cid = ch["id"]
+
+        st, _, pc = self._req("POST", f"/api/chronicles/{cid}/characters", {
+            "role": "pc", "name": "Marc Valdés", "clan": "Lasombra", "willpower_max": 10,
+        })
+        self.assertEqual(st, 201)
+        self.assertEqual(pc["willpower_max"], 10)
+
+        # Clampear daño si baja willpower_max
+        self._req("PATCH", f"/api/characters/{pc['id']}/trackers", {"willpower_superficial": 8})
+        st, _, pc_dn = self._req("PATCH", f"/api/characters/{pc['id']}/trackers", {"willpower_max": 6})
+        self.assertEqual(st, 200)
+        self.assertEqual(pc_dn["willpower_max"], 6)
+        self.assertEqual(pc_dn["willpower_superficial"], 6)
+        st, _, pc_up = self._req("PATCH", f"/api/characters/{pc['id']}/trackers", {"willpower_max": 10})
+        self.assertEqual(st, 200)
+        self.assertEqual(pc_up["willpower_max"], 10)
+
+        # Senda en V20 y ventajas estructuradas (1–5)
+        st, _, tr = self._req("PATCH", f"/api/characters/{pc['id']}/traits", {
+            "road_name": "Senda de la Noche",
+            "advantages": [
+                {"name": "Recursos", "kind": "Trasfondo", "rating": 4, "notes": "Banca privada"},
+                {"name": "Sentido Común", "kind": "Ventaja / Mérito", "rating": 1, "notes": ""},
+                {"name": "Enemigo", "kind": "Defecto", "rating": 5, "notes": "Cazador veterano"},
+            ],
+        })
+        self.assertEqual(st, 200)
+        self.assertEqual(tr["traits"]["road_name"], "Senda de la Noche")
+        self.assertEqual(len(tr["traits"]["advantages"]), 3)
+        self.assertEqual(tr["traits"]["advantages"][0]["rating"], 4)
+        self.assertEqual(tr["traits"]["advantages"][2]["rating"], 5)
+
+        # 2. Jerarquía Crónica -> Partidas -> Escenas + export/import remapeando session_id
+        st, _, p1 = self._req("POST", f"/api/chronicles/{cid}/sessions", {
+            "session_number": 1, "title": "La caída del conde", "xp_awarded": 2,
+        })
+        self.assertEqual(st, 201)
+        st, _, sc1 = self._req("POST", f"/api/chronicles/{cid}/scenes", {
+            "session_id": p1["id"], "scene_order": 1, "title": "Encuentro en el Raval",
+        })
+        self.assertEqual(st, 201)
+        self.assertEqual(sc1["session_id"], p1["id"])
+        self.assertEqual(sc1["session_number"], 1)
+
+        # Actualizar número de partida sincroniza escenas hijas
+        st, _, p1_up = self._req("PUT", f"/api/sessions/{p1['id']}", {"session_number": 3, "title": "La caída del conde"})
+        self.assertEqual(st, 200)
+        st, _, ov = self._req("GET", f"/api/chronicles/{cid}/overview")
+        self.assertEqual(ov["scenes"][0]["session_number"], 3)
+
+        # Export / import conserva vínculo session_id -> nueva partida
+        st, _, bundle = self._req("GET", f"/api/chronicles/{cid}/export")
+        self.assertEqual(st, 200)
+        st, _, imp = self._req("POST", "/api/chronicles/import", bundle)
+        self.assertEqual(st, 201)
+        st, _, imp_ov = self._req("GET", f"/api/chronicles/{imp['id']}/overview")
+        imp_sess_id = imp_ov["sessions"][0]["id"]
+        self.assertNotEqual(imp_sess_id, p1["id"])
+        self.assertEqual(imp_ov["scenes"][0]["session_id"], imp_sess_id)
+
+        # Backfill en migración legacy sin scenes.session_id
+        with tempfile.TemporaryDirectory() as mig_dir:
+            mig_db = Path(mig_dir) / "mig_hierarchy.db"
+            conn = sqlite3.connect(str(mig_db))
+            conn.executescript(
+                """
+                CREATE TABLE chronicles (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    edition TEXT NOT NULL CHECK (edition IN ('V5', 'V20', 'VDA20')),
+                    setting TEXT NOT NULL DEFAULT '',
+                    synopsis TEXT NOT NULL DEFAULT '',
+                    tenets TEXT NOT NULL DEFAULT '',
+                    current_session INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE sessions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    chronicle_id INTEGER NOT NULL,
+                    session_number INTEGER NOT NULL DEFAULT 1,
+                    title TEXT NOT NULL,
+                    play_date TEXT NOT NULL DEFAULT '',
+                    in_game_date TEXT NOT NULL DEFAULT '',
+                    recap TEXT NOT NULL DEFAULT '',
+                    highlights TEXT NOT NULL DEFAULT '',
+                    next_hooks TEXT NOT NULL DEFAULT '',
+                    xp_awarded INTEGER NOT NULL DEFAULT 0,
+                    xp_notes TEXT NOT NULL DEFAULT '',
+                    is_secret INTEGER NOT NULL DEFAULT 0,
+                    secret_notes TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE scenes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    chronicle_id INTEGER NOT NULL,
+                    session_number INTEGER NOT NULL DEFAULT 1,
+                    scene_order INTEGER NOT NULL DEFAULT 1,
+                    title TEXT NOT NULL,
+                    location TEXT NOT NULL DEFAULT '',
+                    scene_type TEXT NOT NULL DEFAULT 'Investigación',
+                    status TEXT NOT NULL DEFAULT 'Planeada',
+                    mood_sensory TEXT NOT NULL DEFAULT '',
+                    objectives TEXT NOT NULL DEFAULT '',
+                    complications TEXT NOT NULL DEFAULT '',
+                    summary TEXT NOT NULL DEFAULT '',
+                    resolution TEXT NOT NULL DEFAULT '',
+                    is_secret INTEGER NOT NULL DEFAULT 0,
+                    secret_notes TEXT NOT NULL DEFAULT '',
+                    character_ids_json TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                INSERT INTO chronicles (id, title, edition, created_at, updated_at) VALUES (1, 'Legacy', 'V20', '2026-01-01', '2026-01-01');
+                INSERT INTO sessions (id, chronicle_id, session_number, title, created_at, updated_at) VALUES (42, 1, 2, 'Partida Dos', '2026-01-01', '2026-01-01');
+                INSERT INTO scenes (id, chronicle_id, session_number, title, created_at, updated_at) VALUES (7, 1, 2, 'Escena Dos', '2026-01-01', '2026-01-01');
+                """
+            )
+            conn.commit()
+            conn.close()
+            db.init_db(mig_db, seed_demo=False)
+            ov_mig = db.get_overview(mig_db, 1)
+            self.assertEqual(ov_mig["scenes"][0]["session_id"], 42)
+            self.assertEqual(ov_mig["chronicle"]["location_name"], "Madrid")
+
+        # 3. API de Astronomía y reloj nocturno realista
+        st, _, res = self._req("GET", "/api/astronomy?date=1242-11-02&lat=39.8628&lon=-4.0273&tz=0&twilight=civil")
+        self.assertEqual(st, 200)
+        self.assertIn("astronomy", res)
+        self.assertGreaterEqual(len(res["presets"]), 25)
+        self.assertIsNotNone(res["astronomy"]["bands"]["civil"]["dawn"])
+
+        st, _, bad = self._req("GET", "/api/astronomy?date=no-es-fecha")
+        self.assertEqual(st, 400)
+        self.assertIn("error", bad)
+
+        # Actualizar localidad/fecha/crepúsculo recalcula dawn_time
+        st, _, clk1 = self._req("PATCH", f"/api/chronicles/{cid}/clock", {
+            "location_name": "Toledo",
+            "latitude": 39.8628,
+            "longitude": -4.0273,
+            "tz_offset": 0.0,
+            "in_game_date": "1242-11-02",
+            "twilight_type": "nautical",
+        })
+        self.assertEqual(st, 200)
+        self.assertEqual(clk1["location_name"], "Toledo")
+        self.assertEqual(clk1["in_game_date"], "1242-11-02")
+        self.assertEqual(clk1["twilight_type"], "nautical")
+        self.assertEqual(clk1["dawn_time"], clk1["astronomy"]["bands"]["nautical"]["dawn"])
+
+        # advance_night avanza fecha +1 día y night_count +1
+        st, _, clk2 = self._req("PATCH", f"/api/chronicles/{cid}/clock", {"advance_night": True})
+        self.assertEqual(st, 200)
+        self.assertEqual(clk2["in_game_date"], "1242-11-03")
+        self.assertEqual(clk2["night_count"], 2)
+        self.assertEqual(clk2["night_time"], clk2["astronomy"]["effective_dusk"])
+        self.assertEqual(clk2["dawn_time"], clk2["astronomy"]["effective_dawn"])
+
+
+class TestAstronomy(unittest.TestCase):
+    def test_twilight_ordering_and_seasons(self):
+        from backend import astronomy
+
+        def _mins(hhmm: str) -> int:
+            hh, mm = hhmm.split(":")
+            return int(hh) * 60 + int(mm)
+
+        for d_str in ("2026-01-15", "2026-06-21", "2026-11-14"):
+            res = astronomy.calculate_night_astronomy(d_str, 40.4168, -3.7038, 1.0, "civil")
+            b = res["bands"]
+            # Al anochecer: solar < civil < nautical < astronomical
+            self.assertLess(_mins(b["solar"]["dusk"]), _mins(b["civil"]["dusk"]))
+            self.assertLess(_mins(b["civil"]["dusk"]), _mins(b["nautical"]["dusk"]))
+            self.assertLess(_mins(b["nautical"]["dusk"]), _mins(b["astronomical"]["dusk"]))
+            # Al amanecer: astronomical < nautical < civil < solar
+            self.assertLess(_mins(b["astronomical"]["dawn"]), _mins(b["nautical"]["dawn"]))
+            self.assertLess(_mins(b["nautical"]["dawn"]), _mins(b["civil"]["dawn"]))
+            self.assertLess(_mins(b["civil"]["dawn"]), _mins(b["solar"]["dawn"]))
+
+        winter = astronomy.calculate_night_astronomy("2026-01-15", 40.4168, -3.7038, 1.0, "civil")
+        summer = astronomy.calculate_night_astronomy("2026-06-21", 40.4168, -3.7038, 2.0, "civil")
+        self.assertGreater(
+            winter["bands"]["civil"]["night_duration_minutes"],
+            summer["bands"]["civil"]["night_duration_minutes"] + 200,
+        )
+
+    def test_medieval_date_and_white_night_fallback(self):
+        from backend import astronomy
+
+        toledo = astronomy.calculate_night_astronomy("1242-11-02", 39.8628, -4.0273, 0.0, "civil")
+        self.assertEqual(toledo["date"], "1242-11-02")
+        self.assertEqual(toledo["next_date"], "1242-11-03")
+        self.assertEqual(toledo["status"], "ok")
+        self.assertIsNotNone(toledo["selected_dusk"])
+        self.assertIsNotNone(toledo["selected_dawn"])
+
+        # Estocolmo en solsticio de verano: sin noche astronómica -> fallback seguro
+        stockholm = astronomy.calculate_night_astronomy("2026-06-21", 59.3293, 18.0686, 2.0, "astronomical")
+        self.assertEqual(stockholm["bands"]["astronomical"]["status"], "no_night")
+        self.assertIsNone(stockholm["bands"]["astronomical"]["dusk"])
+        self.assertTrue(len(stockholm["warning"]) > 10)
+        self.assertIsNotNone(stockholm["effective_dusk"])
+        self.assertIsNotNone(stockholm["effective_dawn"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2065,3 +2065,170 @@ kbd {
   .search-wrap input:focus { width: 190px; }
   .view-container { padding: 16px 14px 40px; }
 }
+
+/* --------------------------------------------------------------------------
+   Voluntad permanente (1-10), Ventajas 1-5, Partidas->Escenas y Reloj Astronómico
+   -------------------------------------------------------------------------- */
+.tracker-row-wp {
+  align-items: flex-start;
+}
+.wp-track-col {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+}
+.wp-perm-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.wp-perm-label {
+  font-size: 0.72rem;
+  color: var(--gold);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+.tbox.filled-wp {
+  background: linear-gradient(135deg, #2e2445 0%, #1b1629 100%);
+  border-color: var(--gold);
+  color: var(--gold-bright, #fde68a);
+  font-size: 0.62rem;
+}
+
+.adv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.adv-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(0, 0, 0, 0.24);
+  border: 1px solid var(--border);
+}
+.adv-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.adv-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.adv-builder {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(200, 160, 85, 0.06);
+  border: 1px solid rgba(200, 160, 85, 0.22);
+}
+.adv-builder select,
+.adv-builder input[type="text"] {
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 0.81rem;
+}
+.adv-builder #adv-name { flex: 1; min-width: 170px; }
+.adv-builder #adv-notes { flex: 1; min-width: 130px; }
+.adv-draft-rating {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px;
+}
+
+.partida-card {
+  border-color: rgba(200, 160, 85, 0.34);
+  background: linear-gradient(180deg, rgba(28, 22, 34, 0.96) 0%, rgba(16, 13, 21, 0.98) 100%);
+}
+.partida-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.partida-title {
+  font-family: var(--font-serif);
+  font-size: 1.2rem;
+  color: var(--gold);
+  margin: 2px 0 0;
+}
+.partida-scenes {
+  margin-top: 14px;
+  padding-top: 12px;
+  padding-left: 14px;
+  border-top: 1px solid var(--border);
+  border-left: 3px solid rgba(225, 29, 72, 0.45);
+}
+.partida-scenes-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-soft);
+  margin-bottom: 10px;
+}
+.partida-scenes-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--border-strong);
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.astro-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+.astro-table th,
+.astro-table td {
+  padding: 7px 9px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+.astro-table th {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+.astro-table tbody tr {
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+.astro-table tbody tr:hover {
+  background: rgba(200, 160, 85, 0.1);
+}
+.astro-table tbody tr.astro-active {
+  background: rgba(200, 160, 85, 0.18);
+  outline: 1px solid rgba(200, 160, 85, 0.5);
+  color: var(--text);
+}

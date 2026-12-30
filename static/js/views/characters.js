@@ -5,8 +5,8 @@ import {
   THREAT_LEVELS,
   CHARACTER_STATUSES,
   V20_BLOOD_BY_GEN,
-  VDA20_ROADS,
   isClassicEdition,
+  getPathsForEdition,
   getClansForEdition,
   getSectsForEdition,
   normalizeTraits,
@@ -220,7 +220,8 @@ function renderCharCard(ch, edition, hideSecrets) {
 
   const isAntag = ch.role === "antagonist";
   const attrStrip = formatCompactAttributes(ch, edition);
-  const roadName = edition === "VDA20" ? normalizeTraits(ch.traits, edition).road_name : "";
+  const rawRoad = isClassicEdition(edition) ? normalizeTraits(ch.traits, edition).road_name : "";
+  const roadName = edition === "VDA20" ? rawRoad : (edition === "V20" && rawRoad && rawRoad !== "Humanidad" ? rawRoad : "");
   const alerts = getCharacterAlerts(ch, edition).alerts;
 
   return `
@@ -322,7 +323,7 @@ export function openCharacterModal(ctx, existing = null, defaultRole = "pc") {
     humanity: 7,
     stains: 0,
     disciplines: [],
-    traits: edition === "VDA20" ? { road_name: "Camino de la Humanidad" } : {},
+    traits: edition === "VDA20" ? { road_name: "Camino de la Humanidad" } : edition === "V20" ? { road_name: "Humanidad" } : {},
     ambition_desire: "",
     touchstones: "",
     quick_pool: defaultRole === "antagonist" ? 7 : 5,
@@ -331,7 +332,8 @@ export function openCharacterModal(ctx, existing = null, defaultRole = "pc") {
     notes: "",
     secret_notes: "",
   };
-  const currentRoad = edition === "VDA20" ? normalizeTraits(ch.traits, edition).road_name : "";
+  const currentRoad = classic ? normalizeTraits(ch.traits, edition).road_name : "";
+  const pathsList = getPathsForEdition(edition);
 
   let discRows = Array.isArray(ch.disciplines) ? ch.disciplines.map((d) => ({ ...d })) : [];
   let portraitUrl = ch.portrait_url || "";
@@ -450,8 +452,8 @@ export function openCharacterModal(ctx, existing = null, defaultRole = "pc") {
         <input id="f-hmax" type="number" min="1" max="20" value="${ch.health_max || 7}" />
       </div>
       <div class="field">
-        <label for="f-wmax">Voluntad máxima</label>
-        <input id="f-wmax" type="number" min="1" max="15" value="${ch.willpower_max || 6}" />
+        <label for="f-wmax">Voluntad máxima (1–10)</label>
+        <input id="f-wmax" type="number" min="1" max="${Math.max(10, ch.willpower_max || 6)}" value="${ch.willpower_max || 6}" />
       </div>
       ${edition === "V5" ? `
         <div class="field">
@@ -473,15 +475,14 @@ export function openCharacterModal(ctx, existing = null, defaultRole = "pc") {
         </div>
       `}
       <div class="field">
-        <label for="f-hum">${edition === "VDA20" ? "Puntuación de Camino (0–10)" : "Humanidad / Senda (0–10)"}</label>
+        <label for="f-hum">${edition === "VDA20" ? "Puntuación de Camino (0–10)" : edition === "V20" ? "Humanidad / Senda (0–10)" : "Humanidad (0–10)"}</label>
         <input id="f-hum" type="number" min="0" max="10" value="${ch.humanity ?? 7}" />
       </div>
-      ${edition === "VDA20" ? `
+      ${classic ? `
         <div class="field">
-          <label for="f-road">Camino (Edad Oscura)</label>
-          <select id="f-road">
-            ${VDA20_ROADS.map((r) => `<option value="${escapeHtml(r)}" ${currentRoad === r ? "selected" : ""}>${escapeHtml(r)}</option>`).join("")}
-          </select>
+          <label for="f-road">${edition === "VDA20" ? "Camino (Edad Oscura)" : "Senda de Iluminación / Humanidad"}</label>
+          <input id="f-road" list="roads-dl" value="${escapeHtml(currentRoad)}" placeholder="${edition === "VDA20" ? "Camino de la Humanidad..." : "Humanidad o Senda..."}" />
+          <datalist id="roads-dl">${pathsList.map((r) => `<option value="${escapeHtml(r)}">`).join("")}</datalist>
         </div>` : ""}
       <div class="field">
         <label for="f-qpool">Reserva rápida de dados (d10)</label>
@@ -625,8 +626,8 @@ export function openCharacterModal(ctx, existing = null, defaultRole = "pc") {
               savedChar = await ctx.api.createCharacter(ctx.state.activeChronicleId, payload);
               ctx.showToast("Ficha creada.", "success");
             }
-            if (edition === "VDA20" && savedChar) {
-              const roadVal = root.querySelector("#f-road")?.value;
+            if (classic && savedChar) {
+              const roadVal = root.querySelector("#f-road")?.value.trim();
               if (roadVal) {
                 await ctx.api.patchTraits(savedChar.id, { road_name: roadVal });
               }

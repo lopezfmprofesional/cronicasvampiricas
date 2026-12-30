@@ -3,8 +3,10 @@
 import { getEdition } from "../state.js";
 import {
   V20_VIRTUES,
-  VDA20_ROADS,
+  ADVANTAGE_KINDS,
   isClassicEdition,
+  getPathsForEdition,
+  getAdvantageCatalog,
   editionLabel,
   editionBadgeClass,
   getAttributesForEdition,
@@ -38,6 +40,7 @@ function renderDotTrack(category, name, value, max = 5) {
 export function openCharacterSheetModal(ctx, characterId) {
   const edition = getEdition();
   let combo = []; // [{ name, value }]
+  let advDraft = { kind: "Trasfondo", name: "", rating: 1, notes: "" };
 
   const renderContent = () => {
     const ch = ctx.state.overview?.characters.find((c) => c.id === characterId);
@@ -73,18 +76,23 @@ export function openCharacterSheetModal(ctx, characterId) {
         ${col.items.map((name) => makeTraitRow("skills", name, Number(traits.skills[name] ?? 0), false)).join("")}
       </div>`).join("");
 
+    const pathsList = getPathsForEdition(edition);
+    const currentRoad = traits.road_name || (edition === "VDA20" ? "Camino de la Humanidad" : "Humanidad");
+    const isCustomRoad = classic && currentRoad && !pathsList.includes(currentRoad);
+
     const virtuesHtml = classic
       ? `
         <div class="sheet-section">
           <div class="sheet-section-header">
-            <h3>${edition === "VDA20" ? "Virtudes y Camino (Edad Oscura V20)" : "Virtudes (V20)"}</h3>
-            ${edition === "VDA20" ? `
-              <div style="display:flex;align-items:center;gap:6px">
-                <span class="muted" style="font-size:0.76rem">Camino:</span>
-                <select id="sheet-road-select" style="background:var(--bg-input);border:1px solid var(--border-gold);color:var(--text);border-radius:6px;padding:3px 8px;font-size:0.8rem">
-                  ${VDA20_ROADS.map((r) => `<option value="${escapeHtml(r)}" ${traits.road_name === r ? "selected" : ""}>${escapeHtml(r)}</option>`).join("")}
-                </select>
-              </div>` : ""}
+            <h3>${edition === "VDA20" ? "Virtudes y Camino (Edad Oscura V20)" : "Virtudes y Senda (V20)"}</h3>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <span class="muted" style="font-size:0.76rem">${edition === "VDA20" ? "Camino:" : "Humanidad / Senda:"}</span>
+              <select id="sheet-road-select" style="background:var(--bg-input);border:1px solid var(--border-gold);color:var(--text);border-radius:6px;padding:3px 8px;font-size:0.8rem">
+                ${pathsList.map((r) => `<option value="${escapeHtml(r)}" ${currentRoad === r ? "selected" : ""}>${escapeHtml(r)}</option>`).join("")}
+                ${isCustomRoad ? `<option value="${escapeHtml(currentRoad)}" selected>${escapeHtml(currentRoad)} (personalizada)</option>` : ""}
+                <option value="__custom__">✎ Otra (personalizada)…</option>
+              </select>
+            </div>
           </div>
           <div class="sheet-cols">
             ${V20_VIRTUES.map((v) => `
@@ -94,6 +102,43 @@ export function openCharacterSheetModal(ctx, characterId) {
           </div>
         </div>`
       : "";
+
+    const advCatalog = getAdvantageCatalog(edition, advDraft.kind);
+    const renderAdvDots = (idx, rating) => {
+      let out = "";
+      for (let i = 1; i <= 5; i++) {
+        out += `<span class="dot-pip ${i <= rating ? "filled" : ""}" data-adv-rate="${idx}" data-adv-val="${i}" title="Puntuación: ${i}"></span>`;
+      }
+      return `<div class="dot-track">${out}</div>`;
+    };
+    const renderDraftAdvDots = (rating) => {
+      let out = "";
+      for (let i = 1; i <= 5; i++) {
+        out += `<span class="dot-pip ${i <= rating ? "filled" : ""}" data-adv-draft-val="${i}" title="Valor ${i}"></span>`;
+      }
+      return `<div class="dot-track">${out}</div>`;
+    };
+    const advKindBadge = (kind) => {
+      if (kind === "Defecto") return "badge-crimson";
+      if (kind === "Trasfondo") return "badge-gold";
+      return "badge-emerald";
+    };
+    const advRowsHtml = traits.advantages.length
+      ? `<div class="adv-list">
+          ${traits.advantages.map((a, idx) => `
+            <div class="adv-row">
+              <div class="adv-main">
+                <span class="badge ${advKindBadge(a.kind)}">${escapeHtml(a.kind)}</span>
+                <strong>${escapeHtml(a.name)}</strong>
+                ${a.notes ? `<span class="muted" style="font-size:0.78rem">— ${escapeHtml(a.notes)}</span>` : ""}
+              </div>
+              <div class="adv-controls">
+                ${renderAdvDots(idx, a.rating)}
+                <button type="button" class="icon-btn" data-del-adv="${idx}" title="Quitar" style="width:24px;height:24px">✕</button>
+              </div>
+            </div>`).join("")}
+         </div>`
+      : `<div class="muted" style="font-size:0.8rem;margin-bottom:8px">Sin ventajas, trasfondos ni defectos estructurados todavía.</div>`;
 
     const discsHtml = discs.length
       ? `<div class="badges" style="gap:7px">
@@ -215,12 +260,34 @@ export function openCharacterSheetModal(ctx, characterId) {
         <!-- Ventajas / Trasfondos / Defectos -->
         <div class="sheet-section">
           <div class="sheet-section-header">
-            <h3>Ventajas, Trasfondos y Defectos</h3>
+            <h3>Ventajas, Trasfondos y Defectos (${editionLabel(edition)})</h3>
+            <span class="muted" style="font-size:0.75rem">Elige del manual o escribe un nombre propio · valor 1–5</span>
           </div>
-          <textarea id="sheet-merits" rows="3" placeholder="Aliados, Contactos, Recursos, Refugio, Rebaño, Defectos...">${escapeHtml(traits.merits_flaws)}</textarea>
-          <div style="display:flex;justify-content:flex-end;margin-top:6px">
-            <button type="button" class="btn btn-sm btn-gold" id="sheet-save-merits">Guardar Ventajas / Defectos</button>
-          </div>
+          ${advRowsHtml}
+          <form id="sheet-adv-form" class="adv-builder">
+            <select id="adv-kind" title="Tipo">
+              ${ADVANTAGE_KINDS.map((k) => `<option value="${escapeHtml(k)}" ${advDraft.kind === k ? "selected" : ""}>${escapeHtml(k)}</option>`).join("")}
+            </select>
+            <select id="adv-preset" title="Catálogo del manual">
+              <option value="">Elegir del manual…</option>
+              ${advCatalog.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join("")}
+            </select>
+            <input id="adv-name" type="text" placeholder="Nombre (manual o personalizado)" value="${escapeHtml(advDraft.name)}" />
+            <div class="adv-draft-rating">
+              <span class="muted" style="font-size:0.74rem">Nivel:</span>
+              ${renderDraftAdvDots(advDraft.rating)}
+              <span class="mono text-gold" id="adv-rating-num" style="font-size:0.8rem">${advDraft.rating}</span>
+            </div>
+            <input id="adv-notes" type="text" placeholder="Notas opcionales" value="${escapeHtml(advDraft.notes)}" />
+            <button type="submit" class="btn btn-sm btn-gold">+ Añadir</button>
+          </form>
+          <details ${traits.merits_flaws ? "open" : ""} style="margin-top:10px">
+            <summary class="muted" style="font-size:0.78rem;cursor:pointer">Notas libres / texto heredado de Ventajas y Defectos</summary>
+            <textarea id="sheet-merits" rows="2" style="margin-top:6px" placeholder="Notas adicionales o texto previo...">${escapeHtml(traits.merits_flaws)}</textarea>
+            <div style="display:flex;justify-content:flex-end;margin-top:6px">
+              <button type="button" class="btn btn-xs btn-gold" id="sheet-save-merits">Guardar notas</button>
+            </div>
+          </details>
         </div>
 
         <!-- Equipo, Armas y Armadura -->
@@ -428,13 +495,26 @@ export function openCharacterSheetModal(ctx, characterId) {
       });
     });
 
-    // Selector de Camino (VDA20)
+    // Selector de Senda / Camino (V20 y VDA20) con opción personalizada
     root.querySelector("#sheet-road-select")?.addEventListener("change", async (e) => {
+      let chosen = e.target.value;
+      if (chosen === "__custom__") {
+        const custom = prompt(
+          edition === "VDA20" ? "Nombre del Camino personalizado:" : "Nombre de la Senda personalizada:",
+          traits.road_name || "",
+        );
+        if (!custom || !custom.trim()) {
+          renderContent();
+          return;
+        }
+        chosen = custom.trim();
+      }
       try {
-        const updated = await ctx.api.patchTraits(ch.id, { road_name: e.target.value });
+        const updated = await ctx.api.patchTraits(ch.id, { road_name: chosen });
         updateLocalChar(updated);
+        renderContent();
         ctx.renderActiveView();
-        ctx.showToast(`Camino actualizado: ${e.target.value}`, "success");
+        ctx.showToast(`${edition === "VDA20" ? "Camino" : "Senda"} actualizado: ${chosen}`, "success");
       } catch (err) {
         ctx.showToast(err.message, "error");
       }
@@ -472,13 +552,92 @@ export function openCharacterSheetModal(ctx, characterId) {
       });
     });
 
-    // Guardar Ventajas / Defectos
+    // Constructor estructurado de Ventajas, Trasfondos y Defectos (1–5)
+    root.querySelector("#adv-kind")?.addEventListener("change", (e) => {
+      advDraft.kind = e.target.value;
+      advDraft.name = root.querySelector("#adv-name")?.value || "";
+      advDraft.notes = root.querySelector("#adv-notes")?.value || "";
+      renderContent();
+    });
+    root.querySelector("#adv-preset")?.addEventListener("change", (e) => {
+      if (e.target.value) {
+        advDraft.name = e.target.value;
+        const nameInp = root.querySelector("#adv-name");
+        if (nameInp) nameInp.value = e.target.value;
+      }
+    });
+    root.querySelectorAll("[data-adv-draft-val]").forEach((pip) => {
+      pip.addEventListener("click", () => {
+        advDraft.rating = Number(pip.dataset.advDraftVal);
+        advDraft.name = root.querySelector("#adv-name")?.value || advDraft.name;
+        advDraft.notes = root.querySelector("#adv-notes")?.value || advDraft.notes;
+        root.querySelectorAll("[data-adv-draft-val]").forEach((p) => {
+          p.classList.toggle("filled", Number(p.dataset.advDraftVal) <= advDraft.rating);
+        });
+        const numEl = root.querySelector("#adv-rating-num");
+        if (numEl) numEl.textContent = String(advDraft.rating);
+      });
+    });
+    root.querySelector("#sheet-adv-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const name = root.querySelector("#adv-name").value.trim();
+      if (!name) {
+        ctx.showToast("Elige un elemento del manual o escribe un nombre.", "error");
+        return;
+      }
+      const next = [
+        ...traits.advantages,
+        {
+          kind: root.querySelector("#adv-kind").value,
+          name,
+          rating: Math.max(1, Math.min(5, advDraft.rating || 1)),
+          notes: root.querySelector("#adv-notes").value.trim(),
+        },
+      ];
+      try {
+        const updated = await ctx.api.patchTraits(ch.id, { advantages: next });
+        updateLocalChar(updated);
+        advDraft = { kind: advDraft.kind, name: "", rating: 1, notes: "" };
+        renderContent();
+        ctx.showToast(`${name} añadido.`, "success");
+      } catch (err) {
+        ctx.showToast(err.message, "error");
+      }
+    });
+    root.querySelectorAll("[data-adv-rate]").forEach((pip) => {
+      pip.addEventListener("click", async () => {
+        const idx = Number(pip.dataset.advRate);
+        const val = Math.max(1, Math.min(5, Number(pip.dataset.advVal) || 1));
+        const next = traits.advantages.map((a, i) => (i === idx ? { ...a, rating: val } : a));
+        try {
+          const updated = await ctx.api.patchTraits(ch.id, { advantages: next });
+          updateLocalChar(updated);
+          renderContent();
+        } catch (err) {
+          ctx.showToast(err.message, "error");
+        }
+      });
+    });
+    root.querySelectorAll("[data-del-adv]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const next = traits.advantages.filter((_, i) => i !== Number(btn.dataset.delAdv));
+        try {
+          const updated = await ctx.api.patchTraits(ch.id, { advantages: next });
+          updateLocalChar(updated);
+          renderContent();
+        } catch (err) {
+          ctx.showToast(err.message, "error");
+        }
+      });
+    });
+
+    // Guardar notas libres heredadas de Ventajas / Defectos
     root.querySelector("#sheet-save-merits")?.addEventListener("click", async () => {
       const val = root.querySelector("#sheet-merits").value.trim();
       try {
         const updated = await ctx.api.patchTraits(ch.id, { merits_flaws: val });
         updateLocalChar(updated);
-        ctx.showToast("Ventajas y Defectos guardados.", "success");
+        ctx.showToast("Notas guardadas.", "success");
       } catch (err) {
         ctx.showToast(err.message, "error");
       }
@@ -644,8 +803,10 @@ export function openCharacterSheetModal(ctx, characterId) {
           patch = { [el.dataset.trackerSet]: Number(el.dataset.value) };
         } else if (el.dataset.trackerDelta) {
           const f = el.dataset.trackerDelta;
-          const max = f === "blood_pool" ? (cur.blood_pool_max || 50) : 10;
-          patch = { [f]: Math.max(0, Math.min(max, Number(cur[f] || 0) + Number(el.dataset.delta))) };
+          const delta = Number(el.dataset.delta);
+          const min = f === "willpower_max" || f === "health_max" ? 1 : 0;
+          const max = f === "blood_pool" ? (cur.blood_pool_max || 50) : f === "willpower_max" ? 15 : 10;
+          patch = { [f]: Math.max(min, Math.min(max, Number(cur[f] || 0) + delta)) };
         } else if (el.dataset.trackerReset === "health") {
           patch = { health_superficial: 0, health_aggravated: 0, health_bashing: 0 };
         } else if (el.dataset.trackerReset === "willpower") {

@@ -12,6 +12,8 @@ import {
   RELATION_COLORS,
   roleLabel,
   minutesUntilDawn,
+  TWILIGHT_LABELS,
+  formatSpanishDate,
 } from "./utils.js";
 
 let activeChronicleId = null;
@@ -92,7 +94,10 @@ function renderTable(data) {
   if (nc) {
     const left = minutesUntilDawn(chronicle.night_time || "22:00", chronicle.dawn_time || "06:00");
     const warn = left >= 0 && left <= 60;
-    nc.textContent = `☽ Noche ${chronicle.night_count || 1} · ${chronicle.night_time || "22:00"}${warn ? ` · ☀ ${left}m` : left < 0 ? " · ¡ALBA!" : ""}`;
+    const dShort = chronicle.in_game_date ? formatSpanishDate(chronicle.in_game_date, { short: true }) : "";
+    const tw = TWILIGHT_LABELS[chronicle.twilight_type || "civil"] || "Civil (−6°)";
+    nc.textContent = `☽ Noche ${chronicle.night_count || 1}${dShort ? ` · ${dShort}` : ""} · ${chronicle.night_time || "22:00"}${warn ? ` · ☀ ${left}m` : left < 0 ? " · ¡ALBA!" : ""}`;
+    nc.title = `${chronicle.location_name || "Madrid"} · ${tw} · Alba: ${chronicle.dawn_time || "06:00"}`;
     nc.classList.toggle("dawn-warning", warn || left < 0);
   }
 

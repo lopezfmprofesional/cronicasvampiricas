@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+from . import astronomy
+
 DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "data" / "vtm_chronicles.db"
 
 
@@ -91,6 +93,12 @@ CREATE TABLE IF NOT EXISTS chronicles (
     night_time TEXT NOT NULL DEFAULT '22:00',
     dawn_time TEXT NOT NULL DEFAULT '06:00',
     night_count INTEGER NOT NULL DEFAULT 1,
+    location_name TEXT NOT NULL DEFAULT 'Madrid',
+    latitude REAL NOT NULL DEFAULT 40.4168,
+    longitude REAL NOT NULL DEFAULT -3.7038,
+    tz_offset REAL NOT NULL DEFAULT 1.0,
+    in_game_date TEXT NOT NULL DEFAULT '2026-11-14',
+    twilight_type TEXT NOT NULL DEFAULT 'civil',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -145,6 +153,7 @@ CREATE TABLE IF NOT EXISTS characters (
 CREATE TABLE IF NOT EXISTS scenes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     chronicle_id INTEGER NOT NULL,
+    session_id INTEGER,
     session_number INTEGER NOT NULL DEFAULT 1,
     scene_order INTEGER NOT NULL DEFAULT 1,
     title TEXT NOT NULL,
@@ -161,7 +170,8 @@ CREATE TABLE IF NOT EXISTS scenes (
     character_ids_json TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE
+    FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE,
+    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE SET NULL
 );
 
 CREATE TABLE IF NOT EXISTS key_points (
@@ -575,6 +585,18 @@ def _migrate_db(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE chronicles ADD COLUMN dawn_time TEXT NOT NULL DEFAULT '06:00'")
     if "night_count" not in ch_cols:
         conn.execute("ALTER TABLE chronicles ADD COLUMN night_count INTEGER NOT NULL DEFAULT 1")
+    if "location_name" not in ch_cols:
+        conn.execute("ALTER TABLE chronicles ADD COLUMN location_name TEXT NOT NULL DEFAULT 'Madrid'")
+    if "latitude" not in ch_cols:
+        conn.execute("ALTER TABLE chronicles ADD COLUMN latitude REAL NOT NULL DEFAULT 40.4168")
+    if "longitude" not in ch_cols:
+        conn.execute("ALTER TABLE chronicles ADD COLUMN longitude REAL NOT NULL DEFAULT -3.7038")
+    if "tz_offset" not in ch_cols:
+        conn.execute("ALTER TABLE chronicles ADD COLUMN tz_offset REAL NOT NULL DEFAULT 1.0")
+    if "in_game_date" not in ch_cols:
+        conn.execute("ALTER TABLE chronicles ADD COLUMN in_game_date TEXT NOT NULL DEFAULT '2026-11-14'")
+    if "twilight_type" not in ch_cols:
+        conn.execute("ALTER TABLE chronicles ADD COLUMN twilight_type TEXT NOT NULL DEFAULT 'civil'")
 
     # Columna adicional idempotente en characters
     char_cols = _table_columns(conn, "characters")
@@ -585,6 +607,31 @@ def _migrate_db(conn: sqlite3.Connection) -> None:
     kp_cols = _table_columns(conn, "key_points")
     if kp_cols and "boon_status" not in kp_cols:
         conn.execute("ALTER TABLE key_points ADD COLUMN boon_status TEXT NOT NULL DEFAULT 'Pendiente'")
+
+    # Jerarquía Crónica -> Partidas (sessions) -> Escenas (scenes.session_id)
+    scene_cols = _table_columns(conn, "scenes")
+    if scene_cols and "session_id" not in scene_cols:
+        conn.execute("ALTER TABLE scenes ADD COLUMN session_id INTEGER REFERENCES sessions(id) ON DELETE SET NULL")
+    if scene_cols:
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_scenes_session ON scenes(session_id)")
+        tables = {
+            r[0]
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+        }
+        if "sessions" in tables:
+            conn.execute(
+                """
+                UPDATE scenes
+                SET session_id = (
+                    SELECT s.id FROM sessions s
+                    WHERE s.chronicle_id = scenes.chronicle_id
+                      AND s.session_number = scenes.session_number
+                    ORDER BY s.id ASC
+                    LIMIT 1
+                )
+                WHERE session_id IS NULL
+                """
+            )
 
     conn.commit()
 
@@ -613,10 +660,16 @@ def init_db(
 
 def _seed_demo_chronicle(conn: sqlite3.Connection) -> None:
     now = _now_iso()
+    madrid_astro = astronomy.calculate_night_astronomy("2026-11-14", 40.4168, -3.7038, 1.0, "civil")
     cur = conn.execute(
         """
-        INSERT INTO chronicles (title, edition, setting, synopsis, tenets, current_session, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO chronicles (
+            title, edition, setting, synopsis, tenets, current_session,
+            night_time, dawn_time, night_count,
+            location_name, latitude, longitude, tz_offset, in_game_date, twilight_type,
+            created_at, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             "Madrid Nocturno: Sangre en el Retiro",
@@ -633,6 +686,15 @@ def _seed_demo_chronicle(conn: sqlite3.Connection) -> None:
                 "3. Protege a tu Piedra de Toque de los ojos de la Bestia."
             ),
             2,
+            "22:00",
+            madrid_astro["effective_dawn"],
+            2,
+            "Madrid",
+            40.4168,
+            -3.7038,
+            1.0,
+            "2026-11-14",
+            "civil",
             now,
             now,
         ),
@@ -1035,6 +1097,62 @@ def _seed_demo_chronicle(conn: sqlite3.Connection) -> None:
     soren = char_ids["Soren 'El Alquimista'"]
     marcos = char_ids["Sheriff Marcos Serrano"]
 
+    # Partidas (sessions) creadas antes de escenas para vincular session_id
+    s1_cur = conn.execute(
+        """
+        INSERT INTO sessions (
+            chronicle_id, session_number, title, play_date, in_game_date,
+            recap, highlights, next_hooks, xp_awarded, xp_notes,
+            is_secret, secret_notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            cid,
+            1,
+            "Cenizas en la Galería",
+            "2026-12-20",
+            "Noche del 13 de noviembre de 2026",
+            "La coterie llegó a la Galería Velázquez tras una alerta silenciosa. Recuperaron el disco dañado y el sello roto del Sheriff antes de escapar por el alcantarillado.",
+            "Valeria encubrió la matrícula de su moto gracias a Clara (Prestación Menor). Mateo identificó sangre de Nosferatu en el sello.",
+            "El Elíseo del Palace convoca audiencia en 48 horas; alguien filtró el vídeo en la red oscura.",
+            2,
+            "2 PX base por asistencia y contención inicial.",
+            0,
+            "El Códice de San Isidro fue movido antes de la redada.",
+            now,
+            now,
+        ),
+    )
+    sess1_id = s1_cur.lastrowid
+
+    s2_cur = conn.execute(
+        """
+        INSERT INTO sessions (
+            chronicle_id, session_number, title, play_date, in_game_date,
+            recap, highlights, next_hooks, xp_awarded, xp_notes,
+            is_secret, secret_notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            cid,
+            2,
+            "Audiencia en el Elíseo",
+            "2026-12-27",
+            "Noche del 14 de noviembre de 2026",
+            "La Senescal convoca de urgencia a la coterie en el Palace mientras Operación Lucero rodea el Retiro.",
+            "",
+            "Localizar al Sheriff Serrano y asegurar la fórmula de Soren antes del alba.",
+            0,
+            "",
+            0,
+            "",
+            now,
+            now,
+        ),
+    )
+    sess2_id = s2_cur.lastrowid
+    sess_by_num = {1: sess1_id, 2: sess2_id}
+
     # Escenas
     scenes_seed = [
         (
@@ -1092,13 +1210,14 @@ def _seed_demo_chronicle(conn: sqlite3.Connection) -> None:
         cur = conn.execute(
             """
             INSERT INTO scenes (
-                chronicle_id, session_number, scene_order, title, location, scene_type,
+                chronicle_id, session_id, session_number, scene_order, title, location, scene_type,
                 status, mood_sensory, objectives, complications, summary, resolution,
                 is_secret, secret_notes, character_ids_json, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 cid,
+                sess_by_num.get(sc[0]),
                 sc[0],
                 sc[1],
                 sc[2],
@@ -1320,33 +1439,6 @@ def _seed_demo_chronicle(conn: sqlite3.Connection) -> None:
             3,
             json.dumps(sample_roll, ensure_ascii=False),
             0,
-            now,
-        ),
-    )
-
-    # Sesión 1 de ejemplo
-    conn.execute(
-        """
-        INSERT INTO sessions (
-            chronicle_id, session_number, title, play_date, in_game_date,
-            recap, highlights, next_hooks, xp_awarded, xp_notes,
-            is_secret, secret_notes, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            cid,
-            1,
-            "Cenizas en la Galería",
-            "2026-12-20",
-            "Noche del 14 de noviembre",
-            "La coterie llegó a la Galería Velázquez tras una alerta silenciosa. Recuperaron el disco dañado y el sello roto del Sheriff antes de escapar por el alcantarillado.",
-            "Valeria encubrió la matrícula de su moto gracias a Clara (Prestación Menor). Mateo identificó sangre de Nosferatu en el sello.",
-            "El Elíseo del Palace convoca audiencia en 48 horas; alguien filtró el vídeo en la red oscura.",
-            2,
-            "2 PX base por asistencia y contención inicial.",
-            0,
-            "El Códice de San Isidro fue movido antes de la redada.",
-            now,
             now,
         ),
     )
@@ -1900,6 +1992,30 @@ def patch_character_trackers(
         existing = conn.execute("SELECT * FROM characters WHERE id = ?", (character_id,)).fetchone()
         if not existing:
             return None
+        # Clampear daño acumulado si se reduce health_max o willpower_max
+        if "willpower_max" in updates:
+            wmax = updates["willpower_max"]
+            w_agg = updates.get("willpower_aggravated", int(existing["willpower_aggravated"] or 0))
+            w_sup = updates.get("willpower_superficial", int(existing["willpower_superficial"] or 0))
+            if w_agg > wmax:
+                updates["willpower_aggravated"] = wmax
+                updates["willpower_superficial"] = 0
+            elif w_agg + w_sup > wmax:
+                updates["willpower_superficial"] = max(0, wmax - w_agg)
+        if "health_max" in updates:
+            hmax = updates["health_max"]
+            h_agg = updates.get("health_aggravated", int(existing["health_aggravated"] or 0))
+            h_sup = updates.get("health_superficial", int(existing["health_superficial"] or 0))
+            h_bash = updates.get("health_bashing", int(existing["health_bashing"] or 0))
+            if h_agg > hmax:
+                updates["health_aggravated"] = hmax
+                updates["health_superficial"] = 0
+                updates["health_bashing"] = 0
+            elif h_agg + h_sup > hmax:
+                updates["health_superficial"] = max(0, hmax - h_agg)
+                updates["health_bashing"] = 0
+            elif h_agg + h_sup + h_bash > hmax:
+                updates["health_bashing"] = max(0, hmax - h_agg - h_sup)
         updates["updated_at"] = _now_iso()  # type: ignore[assignment]
         set_clause = ", ".join(f"{k} = ?" for k in updates.keys())
         values = list(updates.values()) + [character_id]
@@ -1939,7 +2055,7 @@ def patch_character_traits(
         raise ValueError("El cuerpo de traits debe ser un objeto JSON.")
 
     allowed_keys = {
-        "attributes", "skills", "specialties", "virtues", "merits_flaws",
+        "attributes", "skills", "specialties", "virtues", "merits_flaws", "advantages",
         "road_name", "court_title", "gear", "retainers", "xp_total", "xp_spent", "xp_log",
     }
     if "traits" in payload and isinstance(payload["traits"], dict):
@@ -2006,6 +2122,30 @@ def patch_character_traits(
 
         if "merits_flaws" in incoming:
             current["merits_flaws"] = str(incoming["merits_flaws"] or "").strip()
+
+        if "advantages" in incoming:
+            if not isinstance(incoming["advantages"], list):
+                raise ValueError("El campo 'advantages' debe ser una lista.")
+            cleaned_adv = []
+            valid_kinds = {"Trasfondo", "Ventaja / Mérito", "Mérito", "Defecto", "Ventaja"}
+            for item in incoming["advantages"]:
+                if not isinstance(item, dict):
+                    continue
+                nm = str(item.get("name", "")).strip()
+                if not nm:
+                    continue
+                kind = str(item.get("kind", "Trasfondo")).strip() or "Trasfondo"
+                if kind not in valid_kinds:
+                    kind = "Trasfondo"
+                cleaned_adv.append(
+                    {
+                        "name": nm,
+                        "kind": kind,
+                        "rating": max(1, min(5, _to_int(item.get("rating"), 1))),
+                        "notes": str(item.get("notes", "")).strip(),
+                    }
+                )
+            current["advantages"] = cleaned_adv
 
         if "road_name" in incoming:
             current["road_name"] = str(incoming["road_name"] or "").strip()
@@ -2086,17 +2226,37 @@ def create_scene(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]
     with get_connection(db_path) as conn:
         if not conn.execute("SELECT 1 FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone():
             raise LookupError("Crónica no encontrada.")
+        raw_sid = payload.get("session_id")
+        session_id = _to_int(raw_sid, 0) or None if raw_sid not in (None, "") else None
+        session_number = max(1, _to_int(payload.get("session_number"), 1))
+        if session_id is not None:
+            srow = conn.execute(
+                "SELECT id, session_number FROM sessions WHERE id = ? AND chronicle_id = ?",
+                (session_id, chronicle_id),
+            ).fetchone()
+            if srow:
+                session_number = int(srow["session_number"])
+            else:
+                session_id = None
+        else:
+            srow = conn.execute(
+                "SELECT id FROM sessions WHERE chronicle_id = ? AND session_number = ? ORDER BY id ASC LIMIT 1",
+                (chronicle_id, session_number),
+            ).fetchone()
+            if srow:
+                session_id = int(srow["id"])
         cur = conn.execute(
             """
             INSERT INTO scenes (
-                chronicle_id, session_number, scene_order, title, location, scene_type,
+                chronicle_id, session_id, session_number, scene_order, title, location, scene_type,
                 status, mood_sensory, objectives, complications, summary, resolution,
                 is_secret, secret_notes, character_ids_json, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 chronicle_id,
-                max(1, _to_int(payload.get("session_number"), 1)),
+                session_id,
+                session_number,
                 max(1, _to_int(payload.get("scene_order"), 1)),
                 title,
                 str(payload.get("location", "")).strip(),
@@ -2128,18 +2288,37 @@ def update_scene(db_path: Path | str, scene_id: int, payload: dict[str, Any]) ->
         title = str(payload.get("title", existing["title"])).strip()
         if not title:
             raise ValueError("El título de la escena es obligatorio.")
+        session_number = max(1, _to_int(payload.get("session_number"), existing["session_number"]))
+        if "session_id" in payload:
+            raw_sid = payload.get("session_id")
+            if raw_sid in (None, "", 0, "0"):
+                session_id = None
+            else:
+                cand_sid = _to_int(raw_sid, 0) or None
+                srow = conn.execute(
+                    "SELECT id, session_number FROM sessions WHERE id = ? AND chronicle_id = ?",
+                    (cand_sid, existing["chronicle_id"]),
+                ).fetchone()
+                if srow:
+                    session_id = int(srow["id"])
+                    session_number = int(srow["session_number"])
+                else:
+                    session_id = None
+        else:
+            session_id = existing["session_id"]
         now = _now_iso()
         conn.execute(
             """
             UPDATE scenes
-            SET session_number = ?, scene_order = ?, title = ?, location = ?,
+            SET session_id = ?, session_number = ?, scene_order = ?, title = ?, location = ?,
                 scene_type = ?, status = ?, mood_sensory = ?, objectives = ?,
                 complications = ?, summary = ?, resolution = ?, is_secret = ?,
                 secret_notes = ?, character_ids_json = ?, updated_at = ?
             WHERE id = ?
             """,
             (
-                max(1, _to_int(payload.get("session_number"), existing["session_number"])),
+                session_id,
+                session_number,
                 max(1, _to_int(payload.get("scene_order"), existing["scene_order"])),
                 title,
                 str(payload.get("location", existing["location"])).strip(),
@@ -2590,8 +2769,13 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
     with get_connection(db_path) as conn:
         cur = conn.execute(
             """
-            INSERT INTO chronicles (title, edition, setting, synopsis, tenets, current_session, map_image_url, night_time, dawn_time, night_count, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO chronicles (
+                title, edition, setting, synopsis, tenets, current_session, map_image_url,
+                night_time, dawn_time, night_count,
+                location_name, latitude, longitude, tz_offset, in_game_date, twilight_type,
+                created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 title,
@@ -2604,6 +2788,14 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
                 str(ch_data.get("night_time", "22:00")).strip() or "22:00",
                 str(ch_data.get("dawn_time", "06:00")).strip() or "06:00",
                 max(1, _to_int(ch_data.get("night_count"), 1)),
+                str(ch_data.get("location_name", "Madrid")).strip() or "Madrid",
+                _to_float(ch_data.get("latitude"), 40.4168),
+                _to_float(ch_data.get("longitude"), -3.7038),
+                _to_float(ch_data.get("tz_offset"), 1.0),
+                str(ch_data.get("in_game_date", "2026-11-14")).strip() or "2026-11-14",
+                str(ch_data.get("twilight_type", "civil")).strip().lower()
+                if str(ch_data.get("twilight_type", "civil")).strip().lower() in astronomy.VALID_TWILIGHT_TYPES
+                else "civil",
                 now,
                 now,
             ),
@@ -2676,21 +2868,64 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
             if old_id is not None:
                 char_map[int(old_id)] = c_cur.lastrowid
 
+        # Importar Partidas (sessions) antes de escenas para remapear scenes.session_id
+        session_map: dict[int, int] = {}
+        session_num_map: dict[int, int] = {}
+        for sess in bundle.get("sessions", []):
+            old_sess_id = sess.get("id")
+            snum = max(1, _to_int(sess.get("session_number"), 1))
+            se_cur = conn.execute(
+                """
+                INSERT INTO sessions (
+                    chronicle_id, session_number, title, play_date, in_game_date,
+                    recap, highlights, next_hooks, xp_awarded, xp_notes,
+                    is_secret, secret_notes, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    new_cid,
+                    snum,
+                    str(sess.get("title", "Partida")).strip() or "Partida",
+                    str(sess.get("play_date", "")),
+                    str(sess.get("in_game_date", "")),
+                    str(sess.get("recap", "")),
+                    str(sess.get("highlights", "")),
+                    str(sess.get("next_hooks", "")),
+                    max(0, _to_int(sess.get("xp_awarded"), 0)),
+                    str(sess.get("xp_notes", "")),
+                    _to_bool(sess.get("is_secret", False)),
+                    str(sess.get("secret_notes", "")),
+                    now,
+                    now,
+                ),
+            )
+            if old_sess_id is not None:
+                session_map[int(old_sess_id)] = se_cur.lastrowid
+            session_num_map.setdefault(snum, se_cur.lastrowid)
+
         scene_map: dict[int, int] = {}
         for sc in bundle.get("scenes", []):
             old_sid = sc.get("id")
+            snum = max(1, _to_int(sc.get("session_number"), 1))
+            old_sess_id = sc.get("session_id")
+            mapped_sess_id = (
+                session_map.get(int(old_sess_id))
+                if old_sess_id is not None
+                else session_num_map.get(snum)
+            )
             mapped_cids = [char_map[i] for i in sc.get("character_ids", []) if i in char_map]
             s_cur = conn.execute(
                 """
                 INSERT INTO scenes (
-                    chronicle_id, session_number, scene_order, title, location, scene_type,
+                    chronicle_id, session_id, session_number, scene_order, title, location, scene_type,
                     status, mood_sensory, objectives, complications, summary, resolution,
                     is_secret, secret_notes, character_ids_json, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     new_cid,
-                    max(1, _to_int(sc.get("session_number"), 1)),
+                    mapped_sess_id,
+                    snum,
                     max(1, _to_int(sc.get("scene_order"), 1)),
                     str(sc.get("title", "Escena")).strip() or "Escena",
                     str(sc.get("location", "")),
@@ -2818,33 +3053,6 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
                     json.dumps(rl.get("result", {}), ensure_ascii=False),
                     _to_bool(rl.get("is_secret", False)),
                     str(rl.get("created_at", now)),
-                ),
-            )
-
-        for sess in bundle.get("sessions", []):
-            conn.execute(
-                """
-                INSERT INTO sessions (
-                    chronicle_id, session_number, title, play_date, in_game_date,
-                    recap, highlights, next_hooks, xp_awarded, xp_notes,
-                    is_secret, secret_notes, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    new_cid,
-                    max(1, _to_int(sess.get("session_number"), 1)),
-                    str(sess.get("title", "Sesión")).strip() or "Sesión",
-                    str(sess.get("play_date", "")),
-                    str(sess.get("in_game_date", "")),
-                    str(sess.get("recap", "")),
-                    str(sess.get("highlights", "")),
-                    str(sess.get("next_hooks", "")),
-                    max(0, _to_int(sess.get("xp_awarded"), 0)),
-                    str(sess.get("xp_notes", "")),
-                    _to_bool(sess.get("is_secret", False)),
-                    str(sess.get("secret_notes", "")),
-                    now,
-                    now,
                 ),
             )
 
@@ -3004,6 +3212,7 @@ def update_session(db_path: Path | str, session_id: int, payload: dict[str, Any]
         if not title:
             raise ValueError("El título de la sesión es obligatorio.")
         now = _now_iso()
+        new_session_num = max(1, _to_int(payload.get("session_number"), existing["session_number"]))
         conn.execute(
             """
             UPDATE sessions
@@ -3013,7 +3222,7 @@ def update_session(db_path: Path | str, session_id: int, payload: dict[str, Any]
             WHERE id = ?
             """,
             (
-                max(1, _to_int(payload.get("session_number"), existing["session_number"])),
+                new_session_num,
                 title,
                 str(payload.get("play_date", existing["play_date"])).strip(),
                 str(payload.get("in_game_date", existing["in_game_date"])).strip(),
@@ -3028,6 +3237,11 @@ def update_session(db_path: Path | str, session_id: int, payload: dict[str, Any]
                 session_id,
             ),
         )
+        if new_session_num != existing["session_number"]:
+            conn.execute(
+                "UPDATE scenes SET session_number = ?, updated_at = ? WHERE session_id = ?",
+                (new_session_num, now, session_id),
+            )
         _touch_chronicle(conn, existing["chronicle_id"])
         row = conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
         conn.commit()
@@ -3341,16 +3555,68 @@ def patch_chronicle_clock(
         existing = conn.execute("SELECT * FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone()
         if not existing:
             return None
+
+        location_name = str(payload.get("location_name", existing["location_name"])).strip() or "Madrid"
+        latitude = _to_float(payload.get("latitude"), float(existing["latitude"]))
+        longitude = _to_float(payload.get("longitude"), float(existing["longitude"]))
+        tz_offset = _to_float(payload.get("tz_offset"), float(existing["tz_offset"]))
+        twilight_type = str(payload.get("twilight_type", existing["twilight_type"])).strip().lower()
+        if twilight_type not in astronomy.VALID_TWILIGHT_TYPES:
+            raise ValueError("Tipo de crepúsculo inválido. Usa solar, civil, nautical o astronomical.")
+
+        raw_date = str(payload.get("in_game_date", existing["in_game_date"])).strip() or "2026-11-14"
+        in_game_date = astronomy.format_iso_date(astronomy.parse_iso_date(raw_date))
+        night_count = max(1, _to_int(payload.get("night_count"), existing["night_count"]))
         night_time = str(payload.get("night_time", existing["night_time"])).strip() or "22:00"
         dawn_time = str(payload.get("dawn_time", existing["dawn_time"])).strip() or "06:00"
-        night_count = max(1, _to_int(payload.get("night_count"), existing["night_count"]))
+
+        advance_night = bool(payload.get("advance_night", False))
+        auto_calc_dawn = bool(payload.get("auto_calc_dawn", False))
+        astro_fields_changed = any(
+            k in payload for k in ("location_name", "latitude", "longitude", "tz_offset", "in_game_date", "twilight_type")
+        )
+
+        if advance_night:
+            night_count += 1
+            in_game_date = astronomy.next_calendar_date(in_game_date)
+
+        astro = astronomy.calculate_night_astronomy(in_game_date, latitude, longitude, tz_offset, twilight_type)
+
+        if advance_night:
+            if "night_time" not in payload:
+                night_time = astro["effective_dusk"]
+            if "dawn_time" not in payload:
+                dawn_time = astro["effective_dawn"]
+        elif auto_calc_dawn or (astro_fields_changed and "dawn_time" not in payload):
+            dawn_time = astro["effective_dawn"]
+
         conn.execute(
-            "UPDATE chronicles SET night_time = ?, dawn_time = ?, night_count = ?, updated_at = ? WHERE id = ?",
-            (night_time, dawn_time, night_count, _now_iso(), chronicle_id),
+            """
+            UPDATE chronicles
+            SET night_time = ?, dawn_time = ?, night_count = ?,
+                location_name = ?, latitude = ?, longitude = ?, tz_offset = ?,
+                in_game_date = ?, twilight_type = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                night_time,
+                dawn_time,
+                night_count,
+                location_name,
+                round(latitude, 4),
+                round(longitude, 4),
+                tz_offset,
+                in_game_date,
+                twilight_type,
+                _now_iso(),
+                chronicle_id,
+            ),
         )
         row = conn.execute("SELECT * FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone()
         conn.commit()
-        return serialize_chronicle(row)
+        data = serialize_chronicle(row)
+        data["astronomy"] = astro
+        return data
 
 
 # ---------------------------------------------------------------------------
@@ -3503,12 +3769,20 @@ def delete_custom_template(db_path: Path | str, template_id: int) -> bool:
 
 def _apply_seed_template(conn: sqlite3.Connection, cid: int, tpl: str, now: str) -> None:
     if tpl == "toledo_vda20":
+        toledo_astro = astronomy.calculate_night_astronomy("1242-11-02", 39.8628, -4.0273, 0.0, "civil")
         conn.execute(
-            """UPDATE chronicles SET setting = ?, synopsis = ?, tenets = ?, night_time = '21:30', dawn_time = '06:30' WHERE id = ?""",
+            """UPDATE chronicles
+               SET setting = ?, synopsis = ?, tenets = ?,
+                   night_time = ?, dawn_time = ?,
+                   location_name = 'Toledo', latitude = 39.8628, longitude = -4.0273,
+                   tz_offset = 0.0, in_game_date = '1242-11-02', twilight_type = 'civil'
+               WHERE id = ?""",
             (
                 "Toledo, 1242 — Corte nocturna entre Altos y Bajos Clanes",
                 "En las noches tras la conquista de Córdoba, el arzobispo sospecha herejía bajo las murallas de Toledo. Una reliquia robada enfrenta a Lasombra, Ventrue y Capadocios.",
                 "1. Respeta el Silencio de la Sangre ante los mortales.\n2. Honra la hospitalidad de tu señor feudal.\n3. Guarda tu Camino frente a la Bestia.",
+                toledo_astro["effective_dusk"],
+                toledo_astro["effective_dawn"],
                 cid,
             ),
         )
@@ -3528,10 +3802,15 @@ def _apply_seed_template(conn: sqlite3.Connection, cid: int, tpl: str, now: str)
                 (cid, role, name, alias, clan, sect, gen, hp, wp, bp, bpm, hum, json.dumps(discs, ensure_ascii=False), json.dumps(traits, ensure_ascii=False), 6 if role == "pc" else 8, -180 + (idx % 3) * 180, -100 + (idx // 3) * 200, now, now),
             )
             ids[name] = c.lastrowid
+        s_cur = conn.execute(
+            """INSERT INTO sessions (chronicle_id, session_number, title, in_game_date, recap, created_at, updated_at)
+               VALUES (?, 1, 'Cónclave bajo la Mezquita', '2 de noviembre de 1242', 'Primera reunión de la corte nocturna tras el robo del relicario.', ?, ?)""",
+            (cid, now, now),
+        )
         conn.execute(
-            """INSERT INTO scenes (chronicle_id, session_number, scene_order, title, location, scene_type, status, mood_sensory, objectives, character_ids_json, created_at, updated_at)
-               VALUES (?, 1, 1, 'Cónclave bajo la Mezquita', 'Subterráneos de San Cristóbal', 'Elíseo', 'En curso', 'Antorchas humeantes, incienso rancio y el susurro de la piedra antigua.', 'Exponer la pérdida del relicario ante Don Ramiro.', ?, ?, ?)""",
-            (cid, json.dumps([ids["Fray Gonzalo de Toledo"], ids["Doña Aldonza de Guzmán"], ids["Sancho el Oscuro"], ids["Don Ramiro de Velasco"]]), now, now),
+            """INSERT INTO scenes (chronicle_id, session_id, session_number, scene_order, title, location, scene_type, status, mood_sensory, objectives, character_ids_json, created_at, updated_at)
+               VALUES (?, ?, 1, 1, 'Cónclave bajo la Mezquita', 'Subterráneos de San Cristóbal', 'Elíseo', 'En curso', 'Antorchas humeantes, incienso rancio y el susurro de la piedra antigua.', 'Exponer la pérdida del relicario ante Don Ramiro.', ?, ?, ?)""",
+            (cid, s_cur.lastrowid, json.dumps([ids["Fray Gonzalo de Toledo"], ids["Doña Aldonza de Guzmán"], ids["Sancho el Oscuro"], ids["Don Ramiro de Velasco"]]), now, now),
         )
         conn.execute(
             """INSERT INTO domains (chronicle_id, name, domain_type, controller_id, controller_name, hunting_difficulty, masquerade_status, description, created_at, updated_at)
@@ -3554,12 +3833,20 @@ def _apply_seed_template(conn: sqlite3.Connection, cid: int, tpl: str, now: str)
             (cid, ids["Sancho el Oscuro"], ids["Don Ramiro de Velasco"], now, now),
         )
     elif tpl == "sevilla_v20":
+        sev_astro = astronomy.calculate_night_astronomy("1998-04-28", 37.3891, -5.9845, 2.0, "civil")
         conn.execute(
-            """UPDATE chronicles SET setting = ?, synopsis = ?, tenets = ?, night_time = '23:00', dawn_time = '06:45' WHERE id = ?""",
+            """UPDATE chronicles
+               SET setting = ?, synopsis = ?, tenets = ?,
+                   night_time = ?, dawn_time = ?,
+                   location_name = 'Sevilla', latitude = 37.3891, longitude = -5.9845,
+                   tz_offset = 2.0, in_game_date = '1998-04-28', twilight_type = 'civil'
+               WHERE id = ?""",
             (
                 "Sevilla, 1998 — Camarilla frente a infiltración del Sabbat",
                 "Durante una calurosa semana de feria, dos neonatos desaparecen cerca del Guadalquivir y aparece el símbolo de la Mano Negra en la Torre del Oro.",
                 "Las Seis Tradiciones de la Camarilla rigen cada rincón de la ciudad.",
+                sev_astro["effective_dusk"],
+                sev_astro["effective_dawn"],
                 cid,
             ),
         )
@@ -3578,10 +3865,15 @@ def _apply_seed_template(conn: sqlite3.Connection, cid: int, tpl: str, now: str)
                 (cid, role, name, alias, clan, sect, gen, hp, wp, bp, bpm, hum, json.dumps(discs, ensure_ascii=False), json.dumps(traits, ensure_ascii=False), 6 if role == "pc" else 8, -160 + (idx % 3) * 160, -90 + (idx // 3) * 180, now, now),
             )
             ids[name] = c.lastrowid
+        s_cur = conn.execute(
+            """INSERT INTO sessions (chronicle_id, session_number, title, in_game_date, recap, created_at, updated_at)
+               VALUES (?, 1, 'Sombras en el Guadalquivir', '28 de abril de 1998', 'Inicio de la investigación sobre los neonatos desaparecidos.', ?, ?)""",
+            (cid, now, now),
+        )
         conn.execute(
-            """INSERT INTO scenes (chronicle_id, session_number, scene_order, title, location, scene_type, status, mood_sensory, objectives, character_ids_json, created_at, updated_at)
-               VALUES (?, 1, 1, 'Sombras en el Guadalquivir', 'Muelle de la Torre del Oro', 'Investigación', 'En curso', 'Aire tibio de azahar, reflejos rojos sobre el río y olor a hierro oxidado.', 'Seguir el rastro de los neonatos desaparecidos.', ?, ?, ?)""",
-            (cid, json.dumps([ids["Isabel de Triana"], ids["Rafael Morales"], ids["Darío Vega"]]), now, now),
+            """INSERT INTO scenes (chronicle_id, session_id, session_number, scene_order, title, location, scene_type, status, mood_sensory, objectives, character_ids_json, created_at, updated_at)
+               VALUES (?, ?, 1, 1, 'Sombras en el Guadalquivir', 'Muelle de la Torre del Oro', 'Investigación', 'En curso', 'Aire tibio de azahar, reflejos rojos sobre el río y olor a hierro oxidado.', 'Seguir el rastro de los neonatos desaparecidos.', ?, ?, ?)""",
+            (cid, s_cur.lastrowid, json.dumps([ids["Isabel de Triana"], ids["Rafael Morales"], ids["Darío Vega"]]), now, now),
         )
         conn.execute(
             """INSERT INTO codex_entries (chronicle_id, title, category, tags, content, show_on_mesa, is_secret, created_at, updated_at)
