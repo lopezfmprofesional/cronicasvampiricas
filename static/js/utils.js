@@ -737,18 +737,33 @@ export function renderCharacterTrackers(ch, edition, { compact = false } = {}) {
     wpBoxes += `<span class="tbox ${cls}" data-tracker-box="willpower" data-char-id="${ch.id}" title="Clic para ciclar gasto/daño de Voluntad">${sym}</span>`;
   }
 
-  let wpPermRow = "";
+  let wpSectionHtml = "";
   if (!compact) {
     let wpDots = "";
     for (let i = 1; i <= wpPermMax; i++) {
       wpDots += `<span class="tbox circle ${i <= wMax ? "filled-wp" : ""}" data-tracker-set="willpower_max" data-value="${i}" data-char-id="${ch.id}" title="Fijar Voluntad permanente en ${i}">${i <= wMax ? "●" : ""}</span>`;
     }
-    wpPermRow = `
-      <div class="wp-perm-strip">
-        <span class="wp-perm-label">Perm. (${wMax}/${wpPermMax})</span>
-        <div class="tracker-boxes">${wpDots}
-          <button class="btn btn-xs" data-tracker-delta="willpower_max" data-delta="-1" data-char-id="${ch.id}" title="Reducir Voluntad permanente">−</button>
-          <button class="btn btn-xs" data-tracker-delta="willpower_max" data-delta="1" data-char-id="${ch.id}" title="Subir Voluntad permanente (hasta 10+)">+</button>
+    wpSectionHtml = `
+      <div class="tracker-row tracker-row-wp">
+        <div class="wp-header-row">
+          <span class="tracker-label">Voluntad</span>
+          <div class="wp-perm-controls">
+            <span class="wp-perm-label">Perm. (${wMax}/${wpPermMax})</span>
+            <button class="btn btn-xs" data-tracker-delta="willpower_max" data-delta="-1" data-char-id="${ch.id}" title="Reducir Voluntad permanente">−</button>
+            <button class="btn btn-xs" data-tracker-delta="willpower_max" data-delta="1" data-char-id="${ch.id}" title="Subir Voluntad permanente (hasta 10+)">+</button>
+          </div>
+        </div>
+        <div class="tracker-boxes wp-dots-row">${wpDots}</div>
+        <div class="tracker-boxes wp-boxes-row">${wpBoxes}
+          <button class="btn btn-xs" data-tracker-reset="willpower" data-char-id="${ch.id}" title="Limpiar gasto/daño de Voluntad">↺</button>
+        </div>
+      </div>`;
+  } else {
+    wpSectionHtml = `
+      <div class="tracker-row">
+        <span class="tracker-label">Voluntad</span>
+        <div class="tracker-boxes">${wpBoxes}
+          <button class="btn btn-xs" data-tracker-reset="willpower" data-char-id="${ch.id}" title="Limpiar gasto/daño de Voluntad">↺</button>
         </div>
       </div>`;
   }
@@ -825,15 +840,7 @@ export function renderCharacterTrackers(ch, edition, { compact = false } = {}) {
           <button class="btn btn-xs" data-tracker-reset="health" data-char-id="${ch.id}" title="Limpiar daño de Salud">↺</button>
         </div>
       </div>
-      <div class="tracker-row tracker-row-wp">
-        <span class="tracker-label">Voluntad</span>
-        <div class="wp-track-col">
-          ${wpPermRow}
-          <div class="tracker-boxes">${wpBoxes}
-            <button class="btn btn-xs" data-tracker-reset="willpower" data-char-id="${ch.id}" title="Limpiar gasto/daño de Voluntad">↺</button>
-          </div>
-        </div>
-      </div>
+      ${wpSectionHtml}
       ${bloodRow}
       ${humanityRow}
     </div>`;

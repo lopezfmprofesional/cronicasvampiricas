@@ -2070,35 +2070,34 @@ kbd {
    Voluntad permanente (1-10), Ventajas 1-5, Partidas->Escenas y Reloj Astronómico
    -------------------------------------------------------------------------- */
 .tracker-row-wp {
-  align-items: flex-start;
-}
-.tracker-row-wp .tracker-label {
-  padding-top: 2px;
-}
-.wp-track-col {
-  display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: stretch;
   gap: 5px;
-  flex: 1;
-  min-width: 0;
 }
-.wp-track-col > .tracker-boxes {
-  justify-content: flex-end;
-}
-.wp-perm-strip {
+.wp-header-row {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
 }
-.wp-perm-strip .tracker-boxes {
+.wp-perm-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.wp-dots-row,
+.wp-boxes-row {
+  width: 100%;
+  justify-content: flex-start;
   gap: 4px;
   flex-wrap: wrap;
+}
+.sheet-wrap .wp-dots-row,
+.sheet-wrap .wp-boxes-row {
   justify-content: flex-end;
 }
-.wp-perm-strip .tbox {
+.wp-dots-row .tbox {
   width: 20px;
   height: 20px;
   font-size: 0.62rem;
