@@ -201,6 +201,59 @@ export function formatSpanishDate(isoDate, { short = false } = {}) {
   return `${day} de ${MONTHS_ES[monthIdx].toLowerCase()} de ${year}`;
 }
 
+export const THEMES = [
+  { id: "crimson", label: "Carmesí" },
+  { id: "parchment", label: "Pergamino" },
+  { id: "light", label: "Claro" },
+];
+
+export function getSavedTheme() {
+  try {
+    const val = localStorage.getItem("vtm_theme") || "crimson";
+    return THEMES.some((t) => t.id === val) ? val : "crimson";
+  } catch {
+    return "crimson";
+  }
+}
+
+export function applyTheme(themeId) {
+  const valid = THEMES.some((t) => t.id === themeId) ? themeId : "crimson";
+  document.documentElement.dataset.theme = valid;
+  try {
+    localStorage.setItem("vtm_theme", valid);
+  } catch {
+    // ignorar cuota
+  }
+  return valid;
+}
+
+export function renderWikiLinksHtml(rawText, overview, hideSecrets = false) {
+  if (!rawText) return "";
+  const chars = (overview?.characters || []).filter((c) => !hideSecrets || !c.is_secret);
+  const codex = (overview?.codex_entries || []).filter((e) => !hideSecrets || !e.is_secret);
+  const domains = (overview?.domains || []).filter((d) => !hideSecrets || !d.is_secret);
+
+  let html = escapeHtml(String(rawText));
+  html = html.replace(/\[\[([^\]]+)\]\]/g, (_, target) => {
+    const clean = target.trim();
+    const lc = clean.toLowerCase();
+    const ch = chars.find((c) => c.name.toLowerCase() === lc);
+    if (ch) {
+      return `<button type="button" class="wiki-link" data-wiki-char="${ch.id}" title="Abrir hoja de ${escapeHtml(ch.name)}">${escapeHtml(clean)}</button>`;
+    }
+    const en = codex.find((e) => e.title.toLowerCase() === lc);
+    if (en) {
+      return `<button type="button" class="wiki-link" data-wiki-codex="${en.id}" title="Leer entrada del Códice: ${escapeHtml(en.title)}">${escapeHtml(clean)}</button>`;
+    }
+    const dm = domains.find((d) => d.name.toLowerCase() === lc);
+    if (dm) {
+      return `<button type="button" class="wiki-link" data-wiki-domain="${dm.id}" title="Ir al dominio: ${escapeHtml(dm.name)}">${escapeHtml(clean)}</button>`;
+    }
+    return `<span class="wiki-link unresolved" title="No encontrado en personajes, códice o dominios">${escapeHtml(clean)}</span>`;
+  });
+  return html.replace(/\n/g, "<br/>");
+}
+
 export function formatDurationMinutes(mins) {
   if (mins === null || mins === undefined || Number.isNaN(Number(mins))) return "—";
   const m = Math.max(0, Math.round(Number(mins)));

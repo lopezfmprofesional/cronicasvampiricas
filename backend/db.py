@@ -6,7 +6,7 @@ import json
 import random
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -99,6 +99,12 @@ CREATE TABLE IF NOT EXISTS chronicles (
     tz_offset REAL NOT NULL DEFAULT 1.0,
     in_game_date TEXT NOT NULL DEFAULT '2026-11-14',
     twilight_type TEXT NOT NULL DEFAULT 'civil',
+    scratchpad TEXT NOT NULL DEFAULT '',
+    coterie_json TEXT NOT NULL DEFAULT '{}',
+    timer_label TEXT NOT NULL DEFAULT '',
+    timer_end_at TEXT NOT NULL DEFAULT '',
+    timer_remaining_sec INTEGER NOT NULL DEFAULT 0,
+    timer_running INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -415,7 +421,12 @@ CREATE INDEX IF NOT EXISTS idx_map_pins_chronicle ON map_pins(chronicle_id);
 
 
 def serialize_chronicle(row: sqlite3.Row) -> dict[str, Any]:
-    return dict(row)
+    data = dict(row)
+    data["coterie"] = _parse_json(data.pop("coterie_json", "{}"), {})
+    if not isinstance(data["coterie"], dict):
+        data["coterie"] = {}
+    data["timer_running"] = bool(data.get("timer_running", 0))
+    return data
 
 
 def serialize_character(row: sqlite3.Row) -> dict[str, Any]:
@@ -692,6 +703,18 @@ def _migrate_db(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE chronicles ADD COLUMN in_game_date TEXT NOT NULL DEFAULT '2026-11-14'")
     if "twilight_type" not in ch_cols:
         conn.execute("ALTER TABLE chronicles ADD COLUMN twilight_type TEXT NOT NULL DEFAULT 'civil'")
+    if "scratchpad" not in ch_cols:
+        conn.execute("ALTER TABLE chronicles ADD COLUMN scratchpad TEXT NOT NULL DEFAULT ''")
+    if "coterie_json" not in ch_cols:
+        conn.execute("ALTER TABLE chronicles ADD COLUMN coterie_json TEXT NOT NULL DEFAULT '{}'")
+    if "timer_label" not in ch_cols:
+        conn.execute("ALTER TABLE chronicles ADD COLUMN timer_label TEXT NOT NULL DEFAULT ''")
+    if "timer_end_at" not in ch_cols:
+        conn.execute("ALTER TABLE chronicles ADD COLUMN timer_end_at TEXT NOT NULL DEFAULT ''")
+    if "timer_remaining_sec" not in ch_cols:
+        conn.execute("ALTER TABLE chronicles ADD COLUMN timer_remaining_sec INTEGER NOT NULL DEFAULT 0")
+    if "timer_running" not in ch_cols:
+        conn.execute("ALTER TABLE chronicles ADD COLUMN timer_running INTEGER NOT NULL DEFAULT 0")
 
     # Columna adicional idempotente en characters
     char_cols = _table_columns(conn, "characters")
@@ -1960,8 +1983,12 @@ def get_public_table_view(
             }
         )
 
+    public_chronicle = dict(overview["chronicle"])
+    public_chronicle.pop("scratchpad", None)
+
     return {
-        "chronicle": overview["chronicle"],
+        "server_now": _now_iso(),
+        "chronicle": public_chronicle,
         "characters": visible_chars,
         "scenes": visible_scenes,
         "key_points": visible_kps,
@@ -3052,9 +3079,9 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
                 title, edition, setting, synopsis, tenets, current_session, map_image_url,
                 night_time, dawn_time, night_count,
                 location_name, latitude, longitude, tz_offset, in_game_date, twilight_type,
-                created_at, updated_at
+                coterie_json, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 title,
@@ -3075,6 +3102,7 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
                 str(ch_data.get("twilight_type", "civil")).strip().lower()
                 if str(ch_data.get("twilight_type", "civil")).strip().lower() in astronomy.VALID_TWILIGHT_TYPES
                 else "civil",
+                _dump_json(ch_data.get("coterie"), {}),
                 now,
                 now,
             ),
@@ -4035,6 +4063,143 @@ def patch_chronicle_clock(
         conn.commit()
         data = serialize_chronicle(row)
         data["astronomy"] = astro
+        return data
+
+
+# ---------------------------------------------------------------------------
+# Bloc de notas rápido del Narrador, Ficha de Coterie y Temporizador en vivo
+# ---------------------------------------------------------------------------
+
+
+def patch_chronicle_scratchpad(
+    db_path: Path | str,
+    chronicle_id: int,
+    text: str,
+) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT id FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone()
+        if not existing:
+            return None
+        clean = str(text or "")
+        conn.execute(
+            "UPDATE chronicles SET scratchpad = ?, updated_at = ? WHERE id = ?",
+            (clean, _now_iso(), chronicle_id),
+        )
+        conn.commit()
+        return {"chronicle_id": chronicle_id, "scratchpad": clean}
+
+
+def patch_chronicle_coterie(
+    db_path: Path | str,
+    chronicle_id: int,
+    payload: dict[str, Any],
+) -> dict[str, Any] | None:
+    if not isinstance(payload, dict):
+        raise ValueError("Los datos de la Coterie deben ser un objeto JSON.")
+    raw_bg = payload.get("shared_backgrounds") or []
+    if not isinstance(raw_bg, list):
+        raise ValueError("shared_backgrounds debe ser una lista.")
+    cleaned_bg = []
+    for item in raw_bg:
+        if not isinstance(item, dict):
+            continue
+        nm = str(item.get("name", "")).strip()
+        if not nm:
+            continue
+        cleaned_bg.append(
+            {
+                "name": nm,
+                "rating": max(1, min(5, _to_int(item.get("rating"), 1))),
+                "notes": str(item.get("notes", "")).strip(),
+            }
+        )
+    coterie = {
+        "name": str(payload.get("name", "")).strip(),
+        "coterie_type": str(payload.get("coterie_type", "")).strip(),
+        "haven_name": str(payload.get("haven_name", "")).strip(),
+        "haven_location": str(payload.get("haven_location", "")).strip(),
+        "domain_notes": str(payload.get("domain_notes", "")).strip(),
+        "chasse": max(0, min(5, _to_int(payload.get("chasse"), 0))),
+        "lien": max(0, min(5, _to_int(payload.get("lien"), 0))),
+        "portillon": max(0, min(5, _to_int(payload.get("portillon"), 0))),
+        "shared_backgrounds": cleaned_bg,
+        "agreements": str(payload.get("agreements", "")).strip(),
+        "notes": str(payload.get("notes", "")).strip(),
+    }
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT id FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone()
+        if not existing:
+            return None
+        conn.execute(
+            "UPDATE chronicles SET coterie_json = ?, updated_at = ? WHERE id = ?",
+            (json.dumps(coterie, ensure_ascii=False), _now_iso(), chronicle_id),
+        )
+        row = conn.execute("SELECT * FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone()
+        conn.commit()
+        return serialize_chronicle(row)
+
+
+def patch_chronicle_timer(
+    db_path: Path | str,
+    chronicle_id: int,
+    payload: dict[str, Any],
+) -> dict[str, Any] | None:
+    action = str(payload.get("action", "start")).strip().lower()
+    if action not in ("start", "pause", "resume", "clear"):
+        raise ValueError("Acción inválida. Usa start, pause, resume o clear.")
+
+    now_dt = datetime.now(timezone.utc).replace(microsecond=0)
+    now_iso = now_dt.isoformat()
+
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT * FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone()
+        if not existing:
+            return None
+
+        label = str(existing["timer_label"] or "")
+        end_at = str(existing["timer_end_at"] or "")
+        rem_sec = max(0, int(existing["timer_remaining_sec"] or 0))
+        running = 1 if existing["timer_running"] else 0
+
+        if action == "start":
+            seconds = max(5, min(7200, _to_int(payload.get("seconds"), 180)))
+            label = str(payload.get("label", "Cuenta atrás")).strip() or "Cuenta atrás"
+            rem_sec = seconds
+            end_at = (now_dt + timedelta(seconds=seconds)).isoformat()
+            running = 1
+        elif action == "pause":
+            if running and end_at:
+                try:
+                    end_dt = datetime.fromisoformat(end_at)
+                    rem_sec = max(0, int(round((end_dt - now_dt).total_seconds())))
+                except ValueError:
+                    pass
+            elif "remaining_sec" in payload:
+                rem_sec = max(0, min(7200, _to_int(payload.get("remaining_sec"), rem_sec)))
+            running = 0
+            end_at = ""
+        elif action == "resume":
+            if rem_sec > 0:
+                end_at = (now_dt + timedelta(seconds=rem_sec)).isoformat()
+                running = 1
+        elif action == "clear":
+            label = ""
+            end_at = ""
+            rem_sec = 0
+            running = 0
+
+        conn.execute(
+            """
+            UPDATE chronicles
+            SET timer_label = ?, timer_end_at = ?, timer_remaining_sec = ?, timer_running = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (label, end_at, rem_sec, running, now_iso, chronicle_id),
+        )
+        row = conn.execute("SELECT * FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone()
+        conn.commit()
+        data = serialize_chronicle(row)
+        data["server_now"] = now_iso
         return data
 
 

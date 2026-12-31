@@ -175,4 +175,12 @@ export const api = {
   listBackups: () => request("/api/backups"),
   createBackup: () => request("/api/backups", { method: "POST" }),
   restoreBackup: (filename) => request("/api/backups/restore", { method: "POST", body: { filename } }),
+
+  // Bloc de notas rápido, Ficha de Coterie y Temporizador en vivo
+  patchScratchpad: (cid, scratchpad) =>
+    request(`/api/chronicles/${cid}/scratchpad`, { method: "PATCH", body: { scratchpad } }),
+  patchCoterie: (cid, payload) =>
+    request(`/api/chronicles/${cid}/coterie`, { method: "PATCH", body: payload }),
+  patchTimer: (cid, payload) =>
+    request(`/api/chronicles/${cid}/timer`, { method: "PATCH", body: payload }),
 };

@@ -8,6 +8,7 @@ import {
   escapeHtml,
   slugClass,
   statusBadgeClass,
+  renderWikiLinksHtml,
 } from "../utils.js";
 import { openCharacterSheetModal } from "./sheet.js";
 import { openSessionModal } from "./sessions.js";
@@ -129,18 +130,18 @@ export function renderScenesView(container, ctx) {
         </div>
 
         ${isCollapsed ? "" : `
-          ${sess.recap ? `<div class="scene-block" style="margin-top:8px"><div class="scene-block-label">En la noche anterior…</div><div style="white-space:pre-line">${escapeHtml(sess.recap)}</div></div>` : ""}
+          ${sess.recap ? `<div class="scene-block" style="margin-top:8px"><div class="scene-block-label">En la noche anterior…</div><div>${renderWikiLinksHtml(sess.recap, ctx.state.overview, ctx.state.hideSecrets)}</div></div>` : ""}
           ${(sess.highlights || sess.next_hooks) ? `
             <div class="scene-sections" style="margin-top:8px">
-              ${sess.highlights ? `<div class="scene-block"><div class="scene-block-label">Decisiones y momentos clave</div><div style="white-space:pre-line">${escapeHtml(sess.highlights)}</div></div>` : ""}
-              ${sess.next_hooks ? `<div class="scene-block"><div class="scene-block-label">Ganchos próxima sesión</div><div style="white-space:pre-line">${escapeHtml(sess.next_hooks)}</div></div>` : ""}
+              ${sess.highlights ? `<div class="scene-block"><div class="scene-block-label">Decisiones y momentos clave</div><div>${renderWikiLinksHtml(sess.highlights, ctx.state.overview, ctx.state.hideSecrets)}</div></div>` : ""}
+              ${sess.next_hooks ? `<div class="scene-block"><div class="scene-block-label">Ganchos próxima sesión</div><div>${renderWikiLinksHtml(sess.next_hooks, ctx.state.overview, ctx.state.hideSecrets)}</div></div>` : ""}
             </div>` : ""}
           ${sess.xp_notes ? `<div class="muted" style="font-size:0.76rem;margin-top:6px"><strong>Detalle PX:</strong> ${escapeHtml(sess.xp_notes)}</div>` : ""}
 
           ${!ctx.state.hideSecrets && sess.secret_notes ? `
             <div class="secret-box">
               <div class="secret-box-title">Notas secretas de la sesión</div>
-              <div style="white-space:pre-line">${escapeHtml(sess.secret_notes)}</div>
+              <div>${renderWikiLinksHtml(sess.secret_notes, ctx.state.overview, ctx.state.hideSecrets)}</div>
             </div>` : ""}
 
           <div class="session-scenes">
@@ -153,7 +154,7 @@ export function renderScenesView(container, ctx) {
                   canMoveUp: !viewFilter.status && idx > 0,
                   canMoveDown: !viewFilter.status && idx < filteredScenes.length - 1,
                   sessionId: sess.id,
-                }, kpsByScene.get(sc.id) || [])).join("")}</div>`
+                }, kpsByScene.get(sc.id) || [], ctx.state.overview)).join("")}</div>`
               : `<div class="partida-scenes-empty">
                    <span>${viewFilter.status ? "Ninguna escena coincide con el filtro de estado." : "Esta sesión todavía no tiene escenas."}</span>
                    <button class="btn btn-xs btn-gold" data-add-scene-to="${sess.id}">+ Añadir primera escena</button>
@@ -254,7 +255,7 @@ export function renderScenesView(container, ctx) {
             <span class="badge badge-amber">${orphanScenes.length}</span>
           </div>
           <div class="scene-list">
-            ${orphanScenes.map((sc) => renderSceneCard(sc, charMap, ctx.state.hideSecrets, null, kpsByScene.get(sc.id) || [])).join("")}
+            ${orphanScenes.map((sc) => renderSceneCard(sc, charMap, ctx.state.hideSecrets, null, kpsByScene.get(sc.id) || [], ctx.state.overview)).join("")}
           </div>
         </section>`;
     }
@@ -501,6 +502,25 @@ export function renderScenesView(container, ctx) {
   container.querySelectorAll("[data-open-sheet]").forEach((btn) => {
     btn.addEventListener("click", () => openCharacterSheetModal(ctx, Number(btn.dataset.openSheet)));
   });
+  container.querySelectorAll("[data-wiki-char]").forEach((btn) => {
+    btn.addEventListener("click", () => openCharacterSheetModal(ctx, Number(btn.dataset.wikiChar)));
+  });
+  container.querySelectorAll("[data-wiki-codex]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const en = (ctx.state.overview.codex_entries || []).find((e) => e.id === Number(btn.dataset.wikiCodex));
+      if (!en) return;
+      ctx.openModal(en.title, `
+        <div class="badges" style="margin-bottom:8px">
+          <span class="badge badge-gold">${escapeHtml(en.category)}</span>
+          ${en.tags ? `<span class="badge">${escapeHtml(en.tags)}</span>` : ""}
+        </div>
+        ${en.image_url ? `<img src="${escapeHtml(en.image_url)}" alt="${escapeHtml(en.title)}" style="max-width:100%;max-height:260px;object-fit:contain;border-radius:6px;margin-bottom:10px" />` : ""}
+        <div style="white-space:pre-line;font-size:0.9rem">${escapeHtml(en.content || "")}</div>`);
+    });
+  });
+  container.querySelectorAll("[data-wiki-domain]").forEach((btn) => {
+    btn.addEventListener("click", () => ctx.navigate("domains"));
+  });
   container.querySelectorAll("[data-open-kp]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const kp = (ctx.state.overview.key_points || []).find((k) => k.id === Number(btn.dataset.openKp));
@@ -634,7 +654,7 @@ export function openStoryModal(ctx, existing = null) {
   });
 }
 
-function renderSceneCard(sc, charMap, hideSecrets, reorder = null, linkedKps = []) {
+function renderSceneCard(sc, charMap, hideSecrets, reorder = null, linkedKps = [], overview = null) {
   const tags = (sc.character_ids || [])
     .map((id) => charMap.get(id))
     .filter((c) => c && (!hideSecrets || !c.is_secret))
@@ -687,13 +707,13 @@ function renderSceneCard(sc, charMap, hideSecrets, reorder = null, linkedKps = [
         </div>
       </div>
 
-      ${sc.mood_sensory ? `<p class="soft" style="font-style:italic;font-size:0.85rem;margin-bottom:8px">“${escapeHtml(sc.mood_sensory)}”</p>` : ""}
+      ${sc.mood_sensory ? `<p class="soft" style="font-style:italic;font-size:0.85rem;margin-bottom:8px">“${renderWikiLinksHtml(sc.mood_sensory, overview, hideSecrets)}”</p>` : ""}
 
       <div class="scene-sections">
-        ${sc.objectives ? `<div class="scene-block"><div class="scene-block-label">Objetivos</div>${escapeHtml(sc.objectives)}</div>` : ""}
-        ${sc.complications ? `<div class="scene-block"><div class="scene-block-label">Complicaciones</div>${escapeHtml(sc.complications)}</div>` : ""}
-        ${sc.summary ? `<div class="scene-block"><div class="scene-block-label">Desarrollo / Notas</div>${escapeHtml(sc.summary)}</div>` : ""}
-        ${sc.resolution ? `<div class="scene-block"><div class="scene-block-label">Resolución</div>${escapeHtml(sc.resolution)}</div>` : ""}
+        ${sc.objectives ? `<div class="scene-block"><div class="scene-block-label">Objetivos</div>${renderWikiLinksHtml(sc.objectives, overview, hideSecrets)}</div>` : ""}
+        ${sc.complications ? `<div class="scene-block"><div class="scene-block-label">Complicaciones</div>${renderWikiLinksHtml(sc.complications, overview, hideSecrets)}</div>` : ""}
+        ${sc.summary ? `<div class="scene-block"><div class="scene-block-label">Desarrollo / Notas</div>${renderWikiLinksHtml(sc.summary, overview, hideSecrets)}</div>` : ""}
+        ${sc.resolution ? `<div class="scene-block"><div class="scene-block-label">Resolución</div>${renderWikiLinksHtml(sc.resolution, overview, hideSecrets)}</div>` : ""}
       </div>
 
       ${tags ? `<div class="badges" style="margin-top:10px">${tags}</div>` : ""}
@@ -702,7 +722,7 @@ function renderSceneCard(sc, charMap, hideSecrets, reorder = null, linkedKps = [
       ${!hideSecrets && sc.secret_notes ? `
         <div class="secret-box">
           <div class="secret-box-title">Nota secreta del Narrador</div>
-          ${escapeHtml(sc.secret_notes)}
+          ${renderWikiLinksHtml(sc.secret_notes, overview, hideSecrets)}
         </div>` : ""}
     </article>`;
 }

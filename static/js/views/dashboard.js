@@ -19,6 +19,7 @@ import {
   editionBadgeClass,
 } from "../utils.js";
 import { openCharacterSheetModal } from "./sheet.js";
+import { openHuntingModal } from "../hunting.js";
 
 export function renderDashboard(container, ctx) {
   const { chronicle } = ctx.state.overview;
@@ -109,6 +110,7 @@ export function renderDashboard(container, ctx) {
         <p class="soft" style="font-size:0.9rem;margin-top:6px">${escapeHtml(chronicle.synopsis || "Pulsa 'Editar' arriba para añadir la sinopsis y los principios de tu crónica.")}</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
           <button class="btn btn-sm btn-crimson" data-open-dice="1">⚄ Lanzar dados</button>
+          <button class="btn btn-sm btn-gold" data-open-hunt="1">🩸 Cazar</button>
           <button class="btn btn-sm" data-go="scenes">❖ Partidas y Sesiones</button>
           <button class="btn btn-sm" data-go="relations">☍ Mapa de relaciones</button>
         </div>
@@ -187,12 +189,16 @@ export function renderDashboard(container, ctx) {
         ${rollsHtml}
       </section>
     </div>
+
+    ${renderCoterieCard(chronicle, edition)}
   `;
 
   container.querySelectorAll("[data-go]").forEach((btn) => {
     btn.addEventListener("click", () => ctx.navigate(btn.dataset.go));
   });
   container.querySelector("[data-open-dice]")?.addEventListener("click", () => ctx.openDiceDrawer());
+  container.querySelector("[data-open-hunt]")?.addEventListener("click", () => openHuntingModal(ctx));
+  container.querySelector("#btn-edit-coterie")?.addEventListener("click", () => openCoterieModal(ctx));
   container.querySelectorAll("[data-dash-sheet]").forEach((btn) => {
     btn.addEventListener("click", () => openCharacterSheetModal(ctx, Number(btn.dataset.dashSheet)));
   });
@@ -208,5 +214,141 @@ export function renderDashboard(container, ctx) {
         label: "",
       });
     });
+  });
+}
+
+function renderCoterieCard(chronicle, edition) {
+  const cot = chronicle.coterie && typeof chronicle.coterie === "object" ? chronicle.coterie : {};
+  const bgs = Array.isArray(cot.shared_backgrounds) ? cot.shared_backgrounds : [];
+  const hasData = cot.name || cot.coterie_type || cot.haven_name || bgs.length || cot.agreements;
+  return `
+    <section class="card card-gold" style="margin-top:18px">
+      <div class="card-header">
+        <h2>🏛 Coterie y Refugio Común</h2>
+        <button class="btn btn-xs btn-gold" id="btn-edit-coterie">✎ Editar Coterie</button>
+      </div>
+      ${hasData ? `
+        <div class="badges" style="margin-bottom:8px">
+          ${cot.name ? `<span class="badge badge-gold"><strong>${escapeHtml(cot.name)}</strong></span>` : ""}
+          ${cot.coterie_type ? `<span class="badge">${escapeHtml(cot.coterie_type)}</span>` : ""}
+          ${cot.haven_name ? `<span class="badge">🏠 ${escapeHtml(cot.haven_name)}${cot.haven_location ? ` (${escapeHtml(cot.haven_location)})` : ""}</span>` : ""}
+          ${edition === "V5" ? `
+            <span class="badge mono">Chasse ${cot.chasse || 0}</span>
+            <span class="badge mono">Lien ${cot.lien || 0}</span>
+            <span class="badge mono">Portillon ${cot.portillon || 0}</span>` : ""}
+        </div>
+        ${bgs.length ? `
+          <div class="badges" style="margin-bottom:6px">
+            ${bgs.map((b) => `<span class="badge badge-emerald">${escapeHtml(b.name)} ${"●".repeat(b.rating)}${"○".repeat(Math.max(0, 5 - b.rating))}</span>`).join("")}
+          </div>` : ""}
+        ${cot.agreements ? `<div class="soft" style="font-size:0.83rem;white-space:pre-line"><strong>Acuerdos:</strong> ${escapeHtml(cot.agreements)}</div>` : ""}
+        ${cot.notes ? `<div class="muted" style="font-size:0.8rem;margin-top:4px;white-space:pre-line">${escapeHtml(cot.notes)}</div>` : ""}
+      ` : `<p class="muted" style="font-size:0.84rem;margin:0">Registra aquí el nombre de la coterie, su refugio común, trasfondos compartidos y acuerdos internos (visible también en <code>/mesa</code>).</p>`}
+    </section>`;
+}
+
+export function openCoterieModal(ctx) {
+  const ch = ctx.state.overview?.chronicle;
+  if (!ch) return;
+  const edition = getEdition();
+  const base = ch.coterie && typeof ch.coterie === "object" ? ch.coterie : {};
+  let bgRows = Array.isArray(base.shared_backgrounds) ? base.shared_backgrounds.map((b) => ({ ...b })) : [];
+
+  const renderBgRows = (root) => {
+    const list = root.querySelector("#cot-bg-list");
+    list.innerHTML = bgRows.map((b, i) => `
+      <div class="discipline-editor-row" data-bi="${i}">
+        <input type="text" data-bk="name" value="${escapeHtml(b.name || "")}" placeholder="Ej: Rebaño, Contactos, Arsenal…" />
+        <input type="number" data-bk="rating" min="1" max="5" value="${Number(b.rating) || 1}" title="Nivel 1–5" />
+        <input type="text" data-bk="notes" value="${escapeHtml(b.notes || "")}" placeholder="Notas" style="flex:1" />
+        <button type="button" class="icon-btn" data-bremove="${i}">✕</button>
+      </div>`).join("");
+    list.querySelectorAll("[data-bk]").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const idx = Number(inp.closest("[data-bi]").dataset.bi);
+        bgRows[idx][inp.dataset.bk] = inp.dataset.bk === "rating" ? Number(inp.value) || 1 : inp.value;
+      });
+    });
+    list.querySelectorAll("[data-bremove]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        bgRows.splice(Number(btn.dataset.bremove), 1);
+        renderBgRows(root);
+      });
+    });
+  };
+
+  ctx.openModal("Ficha de Coterie y Refugio Común", `
+    <form id="cot-form" class="form-grid">
+      <div class="field">
+        <label for="cot-name">Nombre de la Coterie / Manada</label>
+        <input id="cot-name" value="${escapeHtml(base.name || "")}" placeholder="Ej: Los Hijos de Atocha" />
+      </div>
+      <div class="field">
+        <label for="cot-type">Tipo de Coterie</label>
+        <input id="cot-type" value="${escapeHtml(base.coterie_type || "")}" placeholder="Ej: Cerberus, Guardia, Mercaderes…" />
+      </div>
+      <div class="field">
+        <label for="cot-haven">Nombre del Refugio común</label>
+        <input id="cot-haven" value="${escapeHtml(base.haven_name || "")}" placeholder="Ej: Sótano de la Galería" />
+      </div>
+      <div class="field">
+        <label for="cot-hloc">Localización del refugio</label>
+        <input id="cot-hloc" value="${escapeHtml(base.haven_location || "")}" placeholder="Barrio / calle / castillo" />
+      </div>
+      ${edition === "V5" ? `
+        <div class="field"><label for="cot-chasse">Chasse (Caza, 0–5)</label><input id="cot-chasse" type="number" min="0" max="5" value="${base.chasse || 0}" /></div>
+        <div class="field"><label for="cot-lien">Lien (Vínculo, 0–5)</label><input id="cot-lien" type="number" min="0" max="5" value="${base.lien || 0}" /></div>
+        <div class="field"><label for="cot-port">Portillon (Seguridad, 0–5)</label><input id="cot-port" type="number" min="0" max="5" value="${base.portillon || 0}" /></div>
+      ` : ""}
+      <div class="field form-full">
+        <label>Trasfondos compartidos (1–5)</label>
+        <div id="cot-bg-list"></div>
+        <button type="button" class="btn btn-xs" id="cot-add-bg">+ Añadir trasfondo común</button>
+      </div>
+      <div class="field form-full">
+        <label for="cot-agree">Reglas y acuerdos internos</label>
+        <textarea id="cot-agree" rows="2">${escapeHtml(base.agreements || "")}</textarea>
+      </div>
+      <div class="field form-full">
+        <label for="cot-notes">Notas adicionales</label>
+        <textarea id="cot-notes" rows="2">${escapeHtml(base.notes || "")}</textarea>
+      </div>
+      <div class="form-footer form-full">
+        <button type="button" class="btn" id="cot-cancel">Cancelar</button>
+        <button type="submit" class="btn btn-crimson">Guardar Coterie</button>
+      </div>
+    </form>`, {
+    onMount: (root) => {
+      renderBgRows(root);
+      root.querySelector("#cot-add-bg").addEventListener("click", () => {
+        bgRows.push({ name: "", rating: 1, notes: "" });
+        renderBgRows(root);
+      });
+      root.querySelector("#cot-cancel").addEventListener("click", ctx.requestCloseModal || ctx.closeModal);
+      root.querySelector("#cot-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const payload = {
+          name: root.querySelector("#cot-name").value.trim(),
+          coterie_type: root.querySelector("#cot-type").value.trim(),
+          haven_name: root.querySelector("#cot-haven").value.trim(),
+          haven_location: root.querySelector("#cot-hloc").value.trim(),
+          chasse: Number(root.querySelector("#cot-chasse")?.value) || 0,
+          lien: Number(root.querySelector("#cot-lien")?.value) || 0,
+          portillon: Number(root.querySelector("#cot-port")?.value) || 0,
+          shared_backgrounds: bgRows.filter((b) => String(b.name || "").trim()),
+          agreements: root.querySelector("#cot-agree").value.trim(),
+          notes: root.querySelector("#cot-notes").value.trim(),
+        };
+        try {
+          const updated = await ctx.api.patchCoterie(ch.id, payload);
+          ctx.state.overview.chronicle = { ...ctx.state.overview.chronicle, ...updated };
+          ctx.closeModal();
+          ctx.renderActiveView();
+          ctx.showToast("Ficha de Coterie guardada.", "success");
+        } catch (err) {
+          ctx.showToast(err.message, "error");
+        }
+      });
+    },
   });
 }

@@ -2541,6 +2541,289 @@ kbd {
   font-size: 0.68rem;
 }
 
+/* Selector de tema en barra superior */
+.topbar-theme-select {
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  padding: 5px 7px;
+  font-size: 0.78rem;
+  font-family: var(--font-sans);
+  cursor: pointer;
+}
+
+/* Temporizador activo en barra del Narrador */
+#btn-open-timer.timer-live {
+  background: rgba(185, 28, 46, 0.28);
+  border-color: var(--crimson-bright);
+  color: #ffe4e6;
+  font-family: var(--font-mono);
+}
+
+/* Cajón flotante del Bloc de Notas Rápido (Scratchpad) */
+.scratchpad-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  width: min(390px, 94vw);
+  height: 100vh;
+  background: linear-gradient(180deg, var(--bg-surface) 0%, var(--bg-deep) 100%);
+  border-left: 1px solid var(--border-gold);
+  box-shadow: -14px 0 38px rgba(0, 0, 0, 0.55);
+  z-index: 65;
+  display: flex;
+  flex-direction: column;
+  transform: translateX(100%);
+  transition: transform 0.2s ease;
+}
+.scratchpad-drawer.open {
+  transform: translateX(0);
+}
+.scratchpad-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 14px 16px;
+  gap: 10px;
+}
+.scratchpad-body textarea {
+  flex: 1;
+  width: 100%;
+  resize: none;
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  font-family: var(--font-sans);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+.scratchpad-body textarea:focus {
+  outline: none;
+  border-color: var(--gold);
+}
+.scratchpad-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Banner de cuenta atrás en vivo en /mesa */
+.mesa-timer-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px;
+  border-radius: var(--radius);
+  background: linear-gradient(90deg, rgba(200, 160, 85, 0.22), rgba(185, 28, 46, 0.22));
+  border: 1px solid var(--border-gold);
+}
+.mesa-timer-banner.urgent {
+  border-color: #ef4444;
+  background: linear-gradient(90deg, rgba(185, 28, 46, 0.45), rgba(127, 29, 29, 0.35));
+  animation: timerPulse 1s ease-in-out infinite alternate;
+}
+.mesa-timer-clock {
+  font-family: var(--font-mono);
+  font-size: 1.7rem;
+  font-weight: 700;
+  color: var(--gold);
+}
+.mesa-timer-banner.urgent .mesa-timer-clock {
+  color: #fecaca;
+}
+@keyframes timerPulse {
+  from { box-shadow: 0 0 8px rgba(239, 68, 68, 0.25); }
+  to { box-shadow: 0 0 22px rgba(239, 68, 68, 0.65); }
+}
+
+/* Mi Hoja interactiva en /mesa */
+.mesa-sheet-cols {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.mesa-trait-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text);
+  font-size: 0.8rem;
+  cursor: pointer;
+  margin-bottom: 4px;
+  text-align: left;
+}
+.mesa-trait-btn:hover {
+  border-color: var(--gold);
+}
+.mesa-trait-btn.selected {
+  border-color: var(--crimson-bright);
+  background: rgba(185, 28, 46, 0.24);
+}
+.mesa-combo-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(200, 160, 85, 0.12);
+  border: 1px solid var(--border-gold);
+  margin-bottom: 10px;
+  font-size: 0.82rem;
+}
+@media (max-width: 900px) {
+  .mesa-sheet-cols { grid-template-columns: 1fr; }
+}
+
+/* Tema Pergamino Medieval (Edad Oscura V20) */
+:root[data-theme="parchment"] {
+  --bg-deep: #1f1712;
+  --bg-base: #2a1f18;
+  --bg-surface: #f2e8d5;
+  --bg-elevated: #e8dac0;
+  --bg-hover: #dfd0b3;
+  --bg-input: #faf4e8;
+
+  --border: #cbb692;
+  --border-strong: #ab9068;
+  --border-crimson: rgba(139, 29, 44, 0.55);
+  --border-gold: rgba(146, 102, 28, 0.55);
+
+  --text: #2a1d15;
+  --text-soft: #4e3b2e;
+  --text-muted: #765f4e;
+
+  --crimson: #8f1d2c;
+  --crimson-bright: #a61b2e;
+  --crimson-dark: #5c101b;
+  --gold: #8c621c;
+  --gold-soft: rgba(140, 98, 28, 0.16);
+}
+:root[data-theme="parchment"] html,
+:root[data-theme="parchment"] body {
+  background: radial-gradient(circle at 20% 0%, #eadbc2 0%, #e1d1b4 55%, #d6c3a3 100%);
+  color: var(--text);
+}
+:root[data-theme="parchment"] .sidebar {
+  background: linear-gradient(180deg, #e7d8be 0%, #dac7a6 100%);
+}
+:root[data-theme="parchment"] .topbar,
+:root[data-theme="parchment"] .mesa-header {
+  background: rgba(242, 232, 213, 0.94);
+  border-color: var(--border);
+}
+:root[data-theme="parchment"] .card,
+:root[data-theme="parchment"] .stat-card,
+:root[data-theme="parchment"] .modal-card,
+:root[data-theme="parchment"] .story-card,
+:root[data-theme="parchment"] .session-card,
+:root[data-theme="parchment"] .partida-card,
+:root[data-theme="parchment"] .dashboard-hero,
+:root[data-theme="parchment"] .handout-card,
+:root[data-theme="parchment"] .scratchpad-drawer {
+  background: linear-gradient(180deg, #f6eedf 0%, #ebdfc8 100%);
+  color: var(--text);
+}
+:root[data-theme="parchment"] .trackers-grid,
+:root[data-theme="parchment"] .mesa-tracker-block,
+:root[data-theme="parchment"] .adv-row,
+:root[data-theme="parchment"] .backup-row,
+:root[data-theme="parchment"] .mesa-combat-row,
+:root[data-theme="parchment"] .roll-history-item,
+:root[data-theme="parchment"] .hero-tenets {
+  background: rgba(112, 82, 46, 0.08);
+}
+:root[data-theme="parchment"] .badge-crimson { color: #6e101c; background: rgba(166, 27, 46, 0.14); }
+:root[data-theme="parchment"] .badge-gold { color: #6b470c; background: rgba(140, 98, 28, 0.16); }
+:root[data-theme="parchment"] .badge-emerald { color: #16593f; background: rgba(46, 139, 103, 0.16); }
+:root[data-theme="parchment"] .badge-violet { color: #4c3382; background: rgba(124, 92, 191, 0.14); }
+:root[data-theme="parchment"] .badge-amber { color: #854d0e; background: rgba(217, 119, 6, 0.16); }
+:root[data-theme="parchment"] .badge-secret,
+:root[data-theme="parchment"] .secret-box { color: #6e101c; background: rgba(166, 27, 46, 0.1); }
+:root[data-theme="parchment"] .secret-box-title { color: #8f1d2c; }
+:root[data-theme="parchment"] .story-title { color: #7a1624; }
+:root[data-theme="parchment"] .wiki-link { color: #6b470c; background: rgba(140, 98, 28, 0.14); }
+
+/* Tema Claro / Alto Contraste */
+:root[data-theme="light"] {
+  --bg-deep: #e2e8f0;
+  --bg-base: #f1f5f9;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f8fafc;
+  --bg-hover: #e2e8f0;
+  --bg-input: #ffffff;
+
+  --border: #cbd5e1;
+  --border-strong: #94a3b8;
+  --border-crimson: rgba(185, 28, 46, 0.55);
+  --border-gold: rgba(161, 98, 7, 0.45);
+
+  --text: #0f172a;
+  --text-soft: #334155;
+  --text-muted: #64748b;
+
+  --crimson: #b91c2e;
+  --crimson-bright: #be123c;
+  --crimson-dark: #881337;
+  --gold: #9a6700;
+  --gold-soft: rgba(154, 103, 0, 0.12);
+}
+:root[data-theme="light"] html,
+:root[data-theme="light"] body {
+  background: #f1f5f9;
+  color: var(--text);
+}
+:root[data-theme="light"] .sidebar {
+  background: #ffffff;
+}
+:root[data-theme="light"] .topbar,
+:root[data-theme="light"] .mesa-header {
+  background: rgba(255, 255, 255, 0.96);
+  border-color: var(--border);
+}
+:root[data-theme="light"] .card,
+:root[data-theme="light"] .stat-card,
+:root[data-theme="light"] .modal-card,
+:root[data-theme="light"] .story-card,
+:root[data-theme="light"] .session-card,
+:root[data-theme="light"] .partida-card,
+:root[data-theme="light"] .dashboard-hero,
+:root[data-theme="light"] .handout-card,
+:root[data-theme="light"] .scratchpad-drawer {
+  background: #ffffff;
+  color: var(--text);
+}
+:root[data-theme="light"] .trackers-grid,
+:root[data-theme="light"] .mesa-tracker-block,
+:root[data-theme="light"] .adv-row,
+:root[data-theme="light"] .backup-row,
+:root[data-theme="light"] .mesa-combat-row,
+:root[data-theme="light"] .roll-history-item,
+:root[data-theme="light"] .hero-tenets {
+  background: #f1f5f9;
+}
+:root[data-theme="light"] .badge-crimson { color: #881337; background: #ffe4e6; }
+:root[data-theme="light"] .badge-gold { color: #713f12; background: #fef3c7; }
+:root[data-theme="light"] .badge-emerald { color: #065f46; background: #d1fae5; }
+:root[data-theme="light"] .badge-violet { color: #4c1d95; background: #ede9fe; }
+:root[data-theme="light"] .badge-amber { color: #92400e; background: #ffedd5; }
+:root[data-theme="light"] .badge-secret,
+:root[data-theme="light"] .secret-box { color: #881337; background: #fff1f2; }
+:root[data-theme="light"] .secret-box-title { color: #be123c; }
+:root[data-theme="light"] .story-title { color: #9f1239; }
+:root[data-theme="light"] .wiki-link { color: #713f12; background: #fef3c7; }
+
 @media (max-width: 720px) {
   .timeline-item {
     grid-template-columns: 18px minmax(0, 1fr);

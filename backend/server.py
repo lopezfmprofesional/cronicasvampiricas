@@ -885,6 +885,38 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(updated)
                 return
 
+            m = re.fullmatch(r"/api/chronicles/(\d+)/scratchpad", path)
+            if m:
+                cid = int(m.group(1))
+                updated = db.patch_chronicle_scratchpad(self.db_path, cid, str(body.get("scratchpad", "")))
+                if not updated:
+                    self._send_error_json("Crónica no encontrada.", HTTPStatus.NOT_FOUND)
+                    return
+                self._send_json(updated)
+                return
+
+            m = re.fullmatch(r"/api/chronicles/(\d+)/coterie", path)
+            if m:
+                cid = int(m.group(1))
+                updated = db.patch_chronicle_coterie(self.db_path, cid, body)
+                if not updated:
+                    self._send_error_json("Crónica no encontrada.", HTTPStatus.NOT_FOUND)
+                    return
+                EVENT_HUB.publish(cid, "coterie")
+                self._send_json(updated)
+                return
+
+            m = re.fullmatch(r"/api/chronicles/(\d+)/timer", path)
+            if m:
+                cid = int(m.group(1))
+                updated = db.patch_chronicle_timer(self.db_path, cid, body)
+                if not updated:
+                    self._send_error_json("Crónica no encontrada.", HTTPStatus.NOT_FOUND)
+                    return
+                EVENT_HUB.publish(cid, "timer")
+                self._send_json(updated)
+                return
+
             self._send_error_json("Endpoint no encontrado.", HTTPStatus.NOT_FOUND)
         except PermissionError as exc:
             self._send_error_json(str(exc), HTTPStatus.FORBIDDEN)

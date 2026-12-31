@@ -219,6 +219,7 @@ class TestDatabaseAndAPI(unittest.TestCase):
             "/js/views/wizard.js",
             "/js/views/codex.js",
             "/js/views/timeline.js",
+            "/js/hunting.js",
         ]:
             st, h, content = self._req("GET", asset)
             self.assertEqual(st, 200, f"Fallo cargando {asset}")
@@ -1128,6 +1129,69 @@ class TestDatabaseAndAPI(unittest.TestCase):
         # Rechazar traversal en restore
         st, _, _ = self._req("POST", "/api/backups/restore", {"filename": "../evil.db"})
         self.assertEqual(st, 400)
+
+    def test_scratchpad_coterie_timer_and_public_privacy(self):
+        st, _, ch = self._req("POST", "/api/chronicles", {"title": "Crónica Extra V5", "edition": "V5"})
+        self.assertEqual(st, 201)
+        cid = ch["id"]
+
+        # 1. Scratchpad privado: se guarda y NO aparece en /api/public/.../table
+        st, _, sp = self._req("PATCH", f"/api/chronicles/{cid}/scratchpad", {"scratchpad": "NOTA_PRIVADA_DEL_ST"})
+        self.assertEqual(st, 200)
+        self.assertEqual(sp["scratchpad"], "NOTA_PRIVADA_DEL_ST")
+        st, _, ov = self._req("GET", f"/api/chronicles/{cid}/overview")
+        self.assertEqual(ov["chronicle"]["scratchpad"], "NOTA_PRIVADA_DEL_ST")
+
+        # 2. Ficha de Coterie y Refugio común + export/import
+        st, _, cot = self._req("PATCH", f"/api/chronicles/{cid}/coterie", {
+            "name": "Los Hijos de Atocha",
+            "coterie_type": "Cerberus",
+            "haven_name": "Cripta de San Isidro",
+            "chasse": 3, "lien": 2, "portillon": 4,
+            "shared_backgrounds": [{"name": "Rebaño", "rating": 3, "notes": "Club nocturno"}],
+            "agreements": "No cazar cerca de la estación.",
+        })
+        self.assertEqual(st, 200)
+        self.assertEqual(cot["coterie"]["name"], "Los Hijos de Atocha")
+        self.assertEqual(cot["coterie"]["shared_backgrounds"][0]["rating"], 3)
+
+        # 3. Temporizador en vivo: start, pause, resume, clear
+        st, _, t_start = self._req("PATCH", f"/api/chronicles/{cid}/timer", {
+            "action": "start", "label": "Llega la policía", "seconds": 180,
+        })
+        self.assertEqual(st, 200)
+        self.assertTrue(t_start["timer_running"])
+        self.assertEqual(t_start["timer_label"], "Llega la policía")
+        self.assertEqual(t_start["timer_remaining_sec"], 180)
+        self.assertIn("server_now", t_start)
+
+        st, _, pub = self._req("GET", f"/api/public/chronicles/{cid}/table")
+        self.assertEqual(st, 200)
+        self.assertNotIn("scratchpad", pub["chronicle"])
+        self.assertEqual(pub["chronicle"]["coterie"]["name"], "Los Hijos de Atocha")
+        self.assertTrue(pub["chronicle"]["timer_running"])
+        self.assertEqual(pub["chronicle"]["timer_label"], "Llega la policía")
+        self.assertIn("server_now", pub)
+
+        st, _, t_pause = self._req("PATCH", f"/api/chronicles/{cid}/timer", {"action": "pause"})
+        self.assertEqual(st, 200)
+        self.assertFalse(t_pause["timer_running"])
+
+        st, _, t_res = self._req("PATCH", f"/api/chronicles/{cid}/timer", {"action": "resume"})
+        self.assertEqual(st, 200)
+        self.assertTrue(t_res["timer_running"])
+
+        st, _, t_clr = self._req("PATCH", f"/api/chronicles/{cid}/timer", {"action": "clear"})
+        self.assertEqual(st, 200)
+        self.assertFalse(t_clr["timer_running"])
+        self.assertEqual(t_clr["timer_remaining_sec"], 0)
+
+        # Export / import conserva Coterie
+        st, _, bundle = self._req("GET", f"/api/chronicles/{cid}/export")
+        self.assertEqual(st, 200)
+        st, _, imp = self._req("POST", "/api/chronicles/import", bundle)
+        self.assertEqual(st, 201)
+        self.assertEqual(imp["coterie"]["haven_name"], "Cripta de San Isidro")
 
 
 class TestQRCode(unittest.TestCase):

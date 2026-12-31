@@ -13,8 +13,13 @@ import {
   MONTHS_ES,
   formatSpanishDate,
   formatDurationMinutes,
+  getSavedTheme,
+  applyTheme,
 } from "./utils.js";
 import { openGeneratorModal } from "./generators.js";
+import { openHuntingModal } from "./hunting.js";
+import { openKeyPointModal } from "./views/keypoints.js";
+import { openCharacterModal } from "./views/characters.js";
 import { renderDashboard } from "./views/dashboard.js";
 import { renderCharactersView } from "./views/characters.js";
 import { renderScenesView } from "./views/scenes.js";
@@ -183,6 +188,8 @@ export async function selectChronicle(chronicleId) {
   renderChronicleSelector();
   renderActiveView();
   if (state.diceDrawerOpen) refreshDiceDrawer();
+  syncScratchpadFromState();
+  updateTimerButton();
   connectNarratorStream(state.activeChronicleId);
 }
 
@@ -1283,7 +1290,83 @@ function bindGlobalEvents() {
   document.getElementById("btn-night-clock").addEventListener("click", openNightClockModal);
   document.getElementById("btn-toggle-audio").addEventListener("click", () => toggleAudioBar(ctx));
   document.getElementById("btn-quick-whisper").addEventListener("click", () => openQuickWhisperModal(ctx));
+  document.getElementById("btn-open-hunting")?.addEventListener("click", () => openHuntingModal(ctx));
+  document.getElementById("btn-open-timer")?.addEventListener("click", openTimerModal);
+  document.getElementById("btn-toggle-scratchpad")?.addEventListener("click", toggleScratchpad);
+  document.getElementById("btn-close-scratchpad")?.addEventListener("click", () => toggleScratchpad(false));
   document.getElementById("btn-open-generator").addEventListener("click", () => openGeneratorModal(ctx));
+
+  // Selector de tema visual
+  const themeSel = document.getElementById("theme-select");
+  const initialTheme = getSavedTheme();
+  applyTheme(initialTheme);
+  if (themeSel) {
+    themeSel.value = initialTheme;
+    themeSel.addEventListener("change", (e) => applyTheme(e.target.value));
+  }
+
+  // Autoguardado y acciones rápidas del Bloc de Notas
+  const spText = document.getElementById("scratchpad-textarea");
+  const spStatus = document.getElementById("scratchpad-status");
+  let spSaveTimer = null;
+  spText?.addEventListener("input", () => {
+    if (!state.activeChronicleId) return;
+    if (state.overview?.chronicle) state.overview.chronicle.scratchpad = spText.value;
+    if (spStatus) spStatus.textContent = "Guardando…";
+    if (spSaveTimer) clearTimeout(spSaveTimer);
+    spSaveTimer = setTimeout(async () => {
+      try {
+        await api.patchScratchpad(state.activeChronicleId, spText.value);
+        if (spStatus) spStatus.textContent = "Guardado · privado del Narrador";
+      } catch {
+        if (spStatus) spStatus.textContent = "Error al guardar";
+      }
+    }, 600);
+  });
+  const getScratchSelection = () => {
+    if (!spText) return "";
+    const start = spText.selectionStart ?? 0;
+    const end = spText.selectionEnd ?? 0;
+    return (end > start ? spText.value.slice(start, end) : spText.value).trim();
+  };
+  document.getElementById("btn-scratch-to-kp")?.addEventListener("click", () => {
+    const txt = getScratchSelection();
+    openKeyPointModal(ctx, {
+      category: "Pista",
+      visibility: "Oculto",
+      importance: "Media",
+      title: txt ? txt.split("\n")[0].slice(0, 80) : "",
+      description: txt,
+      character_ids: [],
+      boon_type: "Menor",
+      boon_status: "Pendiente",
+      boon_debtor: "",
+      boon_creditor: "",
+    });
+  });
+  document.getElementById("btn-scratch-to-npc")?.addEventListener("click", () => {
+    const txt = getScratchSelection();
+    const firstLine = txt.split("\n")[0]?.trim() || "";
+    openCharacterModal(ctx, null, "npc");
+    setTimeout(() => {
+      const nm = document.getElementById("f-name");
+      const nt = document.getElementById("f-notes");
+      if (nm && firstLine) nm.value = firstLine.slice(0, 60);
+      if (nt && txt.includes("\n")) nt.value = txt;
+    }, 30);
+  });
+  document.getElementById("btn-scratch-clear")?.addEventListener("click", async () => {
+    if (!spText || !spText.value.trim()) return;
+    if (!confirm("¿Vaciar todo el bloc de notas rápido?")) return;
+    spText.value = "";
+    if (state.overview?.chronicle) state.overview.chronicle.scratchpad = "";
+    if (state.activeChronicleId) await api.patchScratchpad(state.activeChronicleId, "");
+    if (spStatus) spStatus.textContent = "Bloc limpio";
+  });
+
+  if (!narratorTimerInterval) {
+    narratorTimerInterval = setInterval(updateTimerButton, 1000);
+  }
 
   document.getElementById("btn-open-mesa").addEventListener("click", () => {
     const cid = state.activeChronicleId;
@@ -1372,6 +1455,10 @@ function bindGlobalEvents() {
       navigate("combat");
     } else if (key === "g") {
       openGeneratorModal(ctx);
+    } else if (key === "h") {
+      openHuntingModal(ctx);
+    } else if (key === "n") {
+      toggleScratchpad();
     } else if (key === "m") {
       toggleAudioBar(ctx);
     } else if (key === "s") {
@@ -1381,6 +1468,8 @@ function bindGlobalEvents() {
         <div class="shortcuts-grid">
           <div><kbd>Ctrl</kbd> + <kbd>K</kbd></div><div>Buscar PJ, PNJ, escena o pista</div>
           <div><kbd>D</kbd></div><div>Abrir / cerrar cajón de dados</div>
+          <div><kbd>H</kbd></div><div>Abrir Caza y Resonancia</div>
+          <div><kbd>N</kbd></div><div>Abrir / cerrar Bloc de notas rápido</div>
           <div><kbd>G</kbd></div><div>Abrir Generador de improvisación</div>
           <div><kbd>M</kbd></div><div>Abrir / cerrar Mesa de sonido ambiental</div>
           <div><kbd>R</kbd></div><div>Abrir Referencia, Disciplinas y Rituales</div>
@@ -1406,6 +1495,137 @@ function bindGlobalEvents() {
     handleTrackerInteraction(ev);
     handleClockClick(ev);
   });
+}
+
+let narratorTimerInterval = null;
+
+function syncScratchpadFromState() {
+  const ta = document.getElementById("scratchpad-textarea");
+  const st = document.getElementById("scratchpad-status");
+  if (!ta) return;
+  ta.value = state.overview?.chronicle?.scratchpad || "";
+  if (st) st.textContent = "Privado del Narrador · autoguardado";
+}
+
+function toggleScratchpad(force = null) {
+  const el = document.getElementById("scratchpad-drawer");
+  if (!el) return;
+  const open = typeof force === "boolean" ? force : !el.classList.contains("open");
+  el.classList.toggle("open", open);
+  if (open) {
+    syncScratchpadFromState();
+    document.getElementById("scratchpad-textarea")?.focus();
+  }
+}
+
+function getRemainingTimerSeconds(ch) {
+  if (!ch) return 0;
+  if (ch.timer_running && ch.timer_end_at) {
+    const endMs = Date.parse(ch.timer_end_at);
+    if (!Number.isNaN(endMs)) {
+      return Math.max(0, Math.round((endMs - Date.now()) / 1000));
+    }
+  }
+  return Math.max(0, Number(ch.timer_remaining_sec) || 0);
+}
+
+function formatTimerClock(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  const mm = String(Math.floor(s / 60)).padStart(2, "0");
+  const ss = String(s % 60).padStart(2, "0");
+  return `${mm}:${ss}`;
+}
+
+function updateTimerButton() {
+  const btn = document.getElementById("btn-open-timer");
+  const ch = state.overview?.chronicle;
+  if (!btn || !ch) return;
+  const rem = getRemainingTimerSeconds(ch);
+  const running = Boolean(ch.timer_running);
+  if (running || rem > 0) {
+    btn.classList.add("timer-live");
+    btn.textContent = `${running ? "⏱" : "⏸"} ${formatTimerClock(rem)}`;
+  } else {
+    btn.classList.remove("timer-live");
+    btn.textContent = "⏱ Timer";
+  }
+}
+
+function openTimerModal() {
+  const ch = state.overview?.chronicle;
+  if (!ch) return;
+
+  const renderBody = (root) => {
+    const cur = state.overview.chronicle;
+    const rem = getRemainingTimerSeconds(cur);
+    const running = Boolean(cur.timer_running);
+    root.innerHTML = `
+      <div class="outcome-banner ${rem <= 30 && (running || rem > 0) ? "bestial_failure" : running ? "success" : ""}" style="text-align:center;margin-bottom:14px">
+        <div class="mono" id="tm-preview" style="font-size:2.1rem;font-weight:700">${formatTimerClock(rem)}</div>
+        <div class="soft" style="font-size:0.86rem">${escapeHtml(cur.timer_label || "Sin cuenta atrás activa en /mesa")}</div>
+      </div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-bottom:14px">
+        <button type="button" class="btn btn-sm" data-tm-preset="60">1 min</button>
+        <button type="button" class="btn btn-sm btn-gold" data-tm-preset="180">3 min</button>
+        <button type="button" class="btn btn-sm btn-gold" data-tm-preset="300">5 min</button>
+        <button type="button" class="btn btn-sm" data-tm-preset="600">10 min</button>
+      </div>
+
+      <form id="tm-form" class="form-grid" style="grid-template-columns:2fr 1fr">
+        <div class="field">
+          <label for="tm-label">Etiqueta visible en /mesa</label>
+          <input id="tm-label" value="${escapeHtml(cur.timer_label || "Llega la policía")}" placeholder="Ej: Llega la Segunda Inquisición…" />
+        </div>
+        <div class="field">
+          <label for="tm-sec">Segundos</label>
+          <input id="tm-sec" type="number" min="5" max="7200" value="${rem > 0 ? rem : 180}" />
+        </div>
+        <div class="form-footer form-full" style="justify-content:space-between;flex-wrap:wrap">
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            ${running
+              ? `<button type="button" class="btn btn-sm btn-gold" id="tm-pause">⏸ Pausar</button>`
+              : rem > 0
+                ? `<button type="button" class="btn btn-sm btn-gold" id="tm-resume">▶ Reanudar</button>`
+                : ""}
+            <button type="button" class="btn btn-sm btn-danger" id="tm-clear">✕ Quitar de /mesa</button>
+          </div>
+          <button type="submit" class="btn btn-sm btn-crimson">▶ Lanzar en /mesa</button>
+        </div>
+      </form>`;
+
+    const sendTimer = async (payload) => {
+      try {
+        const updated = await api.patchTimer(ch.id, payload);
+        state.overview.chronicle = { ...state.overview.chronicle, ...updated };
+        setModalDirty(false);
+        updateTimerButton();
+        renderBody(root);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    };
+
+    root.querySelectorAll("[data-tm-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const secInp = root.querySelector("#tm-sec");
+        if (secInp) secInp.value = btn.dataset.tmPreset;
+      });
+    });
+    root.querySelector("#tm-pause")?.addEventListener("click", () => sendTimer({ action: "pause" }));
+    root.querySelector("#tm-resume")?.addEventListener("click", () => sendTimer({ action: "resume" }));
+    root.querySelector("#tm-clear")?.addEventListener("click", () => sendTimer({ action: "clear" }));
+    root.querySelector("#tm-form")?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      sendTimer({
+        action: "start",
+        label: root.querySelector("#tm-label").value.trim() || "Cuenta atrás",
+        seconds: Number(root.querySelector("#tm-sec").value) || 180,
+      });
+    });
+  };
+
+  openModal("Cuenta Atrás de Tensión (en vivo en /mesa)", "", { onMount: renderBody });
 }
 
 async function init() {

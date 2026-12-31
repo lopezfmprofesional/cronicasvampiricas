@@ -148,9 +148,27 @@
             💬 Susurrar
           </button>
 
+          <button class="btn btn-sm btn-ghost" id="btn-open-hunting" title="Tirada rápida de Caza y Resonancia (H)">
+            🩸 Cazar
+          </button>
+
+          <button class="btn btn-sm btn-ghost" id="btn-open-timer" title="Cuenta atrás de tensión proyectable en /mesa">
+            ⏱ Timer
+          </button>
+
+          <button class="btn btn-sm btn-ghost" id="btn-toggle-scratchpad" title="Bloc de notas rápido del Narrador (N)">
+            📝 Notas
+          </button>
+
           <button class="btn btn-sm btn-ghost" id="btn-open-generator" title="Generador de PNJs, presas, rumores y ganchos (G)">
             🎲 Improvisar
           </button>
+
+          <select id="theme-select" class="topbar-theme-select" aria-label="Tema visual" title="Cambiar tema visual">
+            <option value="crimson">🌑 Carmesí</option>
+            <option value="parchment">📜 Pergamino</option>
+            <option value="light">☀ Claro</option>
+          </select>
 
           <button class="btn btn-sm btn-ghost" id="btn-open-mesa" title="Abrir vista de solo lectura para jugadores (/mesa)">
             🖥 Mesa
@@ -191,6 +209,27 @@
     <div class="dice-drawer-body" id="dice-drawer-body"></div>
   </aside>
   <div class="drawer-backdrop hidden" id="drawer-backdrop"></div>
+
+  <!-- Cajón lateral de bloc de notas rápido (Scratchpad privado del Narrador) -->
+  <aside class="scratchpad-drawer" id="scratchpad-drawer" aria-label="Bloc de notas rápido">
+    <div class="dice-drawer-header">
+      <div>
+        <div class="dice-drawer-title">Bloc de Notas Rápido</div>
+        <div class="dice-drawer-sub" id="scratchpad-status">Privado del Narrador · autoguardado</div>
+      </div>
+      <div class="dice-drawer-header-btns">
+        <button class="icon-btn" id="btn-close-scratchpad" title="Cerrar bloc">✕</button>
+      </div>
+    </div>
+    <div class="scratchpad-body">
+      <textarea id="scratchpad-textarea" placeholder="Apunta nombres improvisados, frases, deudas, consecuencias o pistas sobre la marcha…"></textarea>
+      <div class="scratchpad-actions">
+        <button type="button" class="btn btn-xs btn-gold" id="btn-scratch-to-kp" title="Crear un Punto Clave con el texto seleccionado o el bloc">✦ A Punto Clave</button>
+        <button type="button" class="btn btn-xs" id="btn-scratch-to-npc" title="Crear un PNJ usando el texto seleccionado como nombre">⚔ Crear PNJ</button>
+        <button type="button" class="btn btn-xs btn-ghost" id="btn-scratch-clear" title="Vaciar bloc">Limpiar</button>
+      </div>
+    </div>
+  </aside>
 
   <!-- Modal genérico -->
   <div class="modal-backdrop hidden" id="modal-backdrop" role="dialog" aria-modal="true">

@@ -16,6 +16,13 @@ import {
   formatSpanishDate,
   getCharacterAlerts,
   isClassicEdition,
+  normalizeTraits,
+  getAttributesForEdition,
+  getSkillsForEdition,
+  V20_VIRTUES,
+  formatDots,
+  getSavedTheme,
+  applyTheme,
 } from "./utils.js";
 
 let activeChronicleId = null;
@@ -24,6 +31,11 @@ let liveEnabled = true;
 let evtSource = null;
 let fallbackTimer = null;
 let lastData = null;
+let mySheetOpen = false;
+let showAllSkills = false;
+let sheetCombo = []; // [{ name, value }]
+let mesaTimerInterval = null;
+let serverClockSkewMs = 0;
 
 function renderPublicGraph(characters, relationships) {
   if (!characters.length) return `<p class="muted">Sin personajes públicos todavía.</p>`;
@@ -262,8 +274,138 @@ function computeTrackerPatch(myChar, ed, action) {
   }
 }
 
+function computeMesaTimerRemaining(chronicle) {
+  if (!chronicle) return 0;
+  if (chronicle.timer_running && chronicle.timer_end_at) {
+    const endMs = Date.parse(chronicle.timer_end_at);
+    if (!Number.isNaN(endMs)) {
+      const approxServerNow = Date.now() + serverClockSkewMs;
+      return Math.max(0, Math.round((endMs - approxServerNow) / 1000));
+    }
+  }
+  return Math.max(0, Number(chronicle.timer_remaining_sec) || 0);
+}
+
+function fmtTimer(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function updateMesaTimerDom() {
+  const el = document.getElementById("mesa-timer-banner");
+  const clk = document.getElementById("mesa-timer-clock");
+  const ch = lastData?.chronicle;
+  if (!el || !clk || !ch) return;
+  const rem = computeMesaTimerRemaining(ch);
+  clk.textContent = fmtTimer(rem);
+  el.classList.toggle("urgent", rem <= 30);
+}
+
+function renderMySheetCard(myChar, ed) {
+  const classic = isClassicEdition(ed);
+  const traits = normalizeTraits(myChar.traits, ed);
+  const attrDefs = getAttributesForEdition(ed);
+  const skillDefs = getSkillsForEdition(ed);
+  const discs = Array.isArray(myChar.disciplines) ? myChar.disciplines : [];
+  const totalPool = sheetCombo.reduce((acc, x) => acc + (Number(x.value) || 0), 0);
+  const pathLabel = ed === "VDA20"
+    ? (traits.road_name || "Camino de la Humanidad")
+    : ed === "V20"
+      ? (traits.road_name || "Humanidad")
+      : "Humanidad";
+
+  const makeBtn = (name, val) => {
+    const sel = sheetCombo.some((x) => x.name === name);
+    return `<button type="button" class="mesa-trait-btn ${sel ? "selected" : ""}" data-ms-pick="${escapeHtml(name)}" data-ms-val="${val}">
+      <span>${escapeHtml(name)}</span>
+      <span class="dots-text" style="font-size:0.74rem">${formatDots(val, 5)}</span>
+    </button>`;
+  };
+
+  const comboBar = sheetCombo.length ? `
+    <div class="mesa-combo-bar">
+      <div>
+        <strong>Combinador:</strong>
+        ${sheetCombo.map((x) => `${escapeHtml(x.name)} (${x.value})`).join(" + ")}
+        = <strong class="mono text-gold">${totalPool}d10</strong>
+      </div>
+      <div style="display:flex;gap:6px">
+        <button type="button" class="btn btn-xs btn-ghost" id="ms-combo-clear">Limpiar</button>
+        <button type="button" class="btn btn-xs btn-crimson" id="ms-combo-use">⚄ Usar en lanzador</button>
+      </div>
+    </div>` : `<div class="muted" style="font-size:0.78rem;margin-bottom:8px">Pulsa hasta 2 rasgos (Atributo + Habilidad o Disciplina) para cargar la tirada en el lanzador.</div>`;
+
+  return `
+    <section class="card card-gold mesa-span-2">
+      <div class="card-header" style="margin-bottom:${mySheetOpen ? "10px" : "0"};flex-wrap:wrap;gap:6px">
+        <h2>📋 Mi Hoja — ${escapeHtml(myChar.name)}</h2>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+          <span class="badge">${escapeHtml(myChar.clan || "")} · Gen. ${escapeHtml(myChar.generation || "—")}</span>
+          <button type="button" class="btn btn-sm ${mySheetOpen ? "btn-gold" : ""}" id="ms-toggle-open">
+            ${mySheetOpen ? "▾ Ocultar hoja" : "▸ Ver hoja y combinar dados"}
+          </button>
+        </div>
+      </div>
+      ${mySheetOpen ? `
+        ${comboBar}
+        <h3 style="font-size:0.88rem;color:var(--gold);margin-bottom:6px">Atributos</h3>
+        <div class="mesa-sheet-cols" style="margin-bottom:10px">
+          ${attrDefs.map((col) => `
+            <div>
+              <div class="muted" style="font-size:0.72rem;text-transform:uppercase;margin-bottom:3px">${escapeHtml(col.group)}</div>
+              ${col.items.map((n) => makeBtn(n, Number(traits.attributes[n] ?? 1))).join("")}
+            </div>`).join("")}
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+          <h3 style="font-size:0.88rem;color:var(--gold)">Habilidades</h3>
+          <button type="button" class="btn btn-xs btn-ghost" id="ms-toggle-skills">${showAllSkills ? "Solo > 0" : "Mostrar todas"}</button>
+        </div>
+        <div class="mesa-sheet-cols" style="margin-bottom:10px">
+          ${skillDefs.map((col) => {
+            const list = showAllSkills ? col.items : col.items.filter((n) => Number(traits.skills[n] || 0) > 0);
+            return `
+              <div>
+                <div class="muted" style="font-size:0.72rem;text-transform:uppercase;margin-bottom:3px">${escapeHtml(col.group)}</div>
+                ${list.length ? list.map((n) => makeBtn(n, Number(traits.skills[n] ?? 0))).join("") : `<div class="muted" style="font-size:0.75rem">—</div>`}
+              </div>`;
+          }).join("")}
+        </div>
+
+        ${discs.length ? `
+          <h3 style="font-size:0.88rem;color:var(--gold);margin-bottom:6px">Disciplinas</h3>
+          <div class="badges" style="gap:6px;margin-bottom:10px">
+            ${discs.map((d) => {
+              const sel = sheetCombo.some((x) => x.name === d.name);
+              return `<button type="button" class="trait-chip ${sel ? "selected" : ""}" data-ms-pick="${escapeHtml(d.name)}" data-ms-val="${Number(d.level) || 1}">
+                ${escapeHtml(d.name)} <span class="dots-text">${formatDots(d.level, 5)}</span>
+              </button>`;
+            }).join("")}
+          </div>` : ""}
+
+        ${classic ? `
+          <h3 style="font-size:0.88rem;color:var(--gold);margin-bottom:6px">Virtudes y ${escapeHtml(pathLabel)}</h3>
+          <div class="mesa-sheet-cols" style="margin-bottom:10px">
+            ${V20_VIRTUES.map((v) => `<div>${makeBtn(v, Number(traits.virtues[v] ?? 1))}</div>`).join("")}
+          </div>` : ""}
+
+        ${(traits.specialties.length || traits.advantages.length || traits.gear.length || traits.retainers.length) ? `
+          <div class="divider"></div>
+          <div class="mesa-sheet-cols" style="font-size:0.82rem">
+            ${traits.specialties.length ? `<div><strong class="text-gold">Especialidades:</strong><div class="badges" style="margin-top:4px">${traits.specialties.map((s) => `<span class="badge">${s.skill ? `${escapeHtml(s.skill)}: ` : ""}${escapeHtml(s.name)}</span>`).join("")}</div></div>` : ""}
+            ${traits.advantages.length ? `<div><strong class="text-gold">Ventajas / Defectos:</strong><ul style="margin:4px 0 0 16px;padding:0">${traits.advantages.map((a) => `<li><strong>${escapeHtml(a.name)}</strong> (${a.rating}/5) <span class="muted">${escapeHtml(a.kind)}</span></li>`).join("")}</ul></div>` : ""}
+            ${(traits.gear.length || traits.retainers.length) ? `<div><strong class="text-gold">Equipo / Retenedores:</strong><ul style="margin:4px 0 0 16px;padding:0">${traits.gear.map((g) => `<li>${escapeHtml(g.name)} ${g.rating ? `<span class="mono text-gold">${escapeHtml(g.rating)}</span>` : ""}</li>`).join("")}${traits.retainers.map((r) => `<li>${escapeHtml(r.name)} (${escapeHtml(r.role || "Aliado")} ${r.rating || 1}/5)</li>`).join("")}</ul></div>` : ""}
+          </div>` : ""}
+      ` : ""}
+    </section>`;
+}
+
 function renderTable(data) {
   lastData = data;
+  if (data.server_now) {
+    const srvMs = Date.parse(data.server_now);
+    if (!Number.isNaN(srvMs)) serverClockSkewMs = srvMs - Date.now();
+  }
   const { chronicle, characters, scenes, key_points, clocks, relationships, rolls, domains, map_pins, handouts, whispers, combat } = data;
   const ed = chronicle.edition || "V5";
 
@@ -430,13 +572,45 @@ function renderTable(data) {
       </div>
     </section>` : "";
 
+  const timerRem = computeMesaTimerRemaining(chronicle);
+  const showTimer = Boolean(chronicle.timer_running) || timerRem > 0;
+  const timerHtml = showTimer ? `
+    <section class="mesa-timer-banner mesa-span-2 ${timerRem <= 30 ? "urgent" : ""}" id="mesa-timer-banner">
+      <div>
+        <div class="muted" style="font-size:0.74rem;text-transform:uppercase;letter-spacing:0.08em">
+          ${chronicle.timer_running ? "Cuenta atrás en vivo" : "Cuenta atrás en pausa"}
+        </div>
+        <strong style="font-size:1.08rem">${escapeHtml(chronicle.timer_label || "Cuenta atrás")}</strong>
+      </div>
+      <div class="mesa-timer-clock" id="mesa-timer-clock">${fmtTimer(timerRem)}</div>
+    </section>` : "";
+
+  const cot = chronicle.coterie && typeof chronicle.coterie === "object" ? chronicle.coterie : {};
+  const cotBgs = Array.isArray(cot.shared_backgrounds) ? cot.shared_backgrounds : [];
+  const cotHtml = (cot.name || cot.coterie_type || cot.haven_name || cotBgs.length || cot.agreements) ? `
+    <section class="card card-gold mesa-span-2">
+      <h2 style="margin-bottom:8px">🏛 Coterie y Refugio</h2>
+      <div class="badges" style="margin-bottom:6px">
+        ${cot.name ? `<span class="badge badge-gold"><strong>${escapeHtml(cot.name)}</strong></span>` : ""}
+        ${cot.coterie_type ? `<span class="badge">${escapeHtml(cot.coterie_type)}</span>` : ""}
+        ${cot.haven_name ? `<span class="badge">🏠 ${escapeHtml(cot.haven_name)}${cot.haven_location ? ` (${escapeHtml(cot.haven_location)})` : ""}</span>` : ""}
+        ${ed === "V5" ? `<span class="badge mono">Chasse ${cot.chasse || 0}</span><span class="badge mono">Lien ${cot.lien || 0}</span><span class="badge mono">Portillon ${cot.portillon || 0}</span>` : ""}
+      </div>
+      ${cotBgs.length ? `<div class="badges" style="margin-bottom:6px">${cotBgs.map((b) => `<span class="badge badge-emerald">${escapeHtml(b.name)} ${formatDots(b.rating, 5)}</span>`).join("")}</div>` : ""}
+      ${cot.agreements ? `<div class="soft" style="font-size:0.84rem;white-space:pre-line">${escapeHtml(cot.agreements)}</div>` : ""}
+    </section>` : "";
+
   const root = document.getElementById("mesa-root");
   const myTrackersHtml = myChar ? renderMyTrackersCard(myChar, ed) : "";
+  const mySheetHtml = myChar ? renderMySheetCard(myChar, ed) : "";
   root.innerHTML = `
+    ${timerHtml}
     ${combatHtml}
     ${myTrackersHtml}
+    ${mySheetHtml}
     ${whispersHtml}
     ${handoutsHtml}
+    ${cotHtml}
 
     <section class="card card-crimson mesa-span-2">
       <div class="card-header">
@@ -515,6 +689,47 @@ function renderTable(data) {
         applyPatch(patch);
       });
     });
+
+    // Mi Hoja desplegable + combinador táctil
+    root.querySelector("#ms-toggle-open")?.addEventListener("click", () => {
+      mySheetOpen = !mySheetOpen;
+      renderTable(lastData);
+    });
+    root.querySelector("#ms-toggle-skills")?.addEventListener("click", () => {
+      showAllSkills = !showAllSkills;
+      renderTable(lastData);
+    });
+    root.querySelectorAll("[data-ms-pick]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const name = btn.dataset.msPick;
+        const val = Number(btn.dataset.msVal) || 0;
+        const idx = sheetCombo.findIndex((x) => x.name === name);
+        if (idx >= 0) sheetCombo.splice(idx, 1);
+        else if (sheetCombo.length < 2) sheetCombo.push({ name, value: val });
+        else sheetCombo[1] = { name, value: val };
+        renderTable(lastData);
+      });
+    });
+    root.querySelector("#ms-combo-clear")?.addEventListener("click", () => {
+      sheetCombo = [];
+      renderTable(lastData);
+    });
+    root.querySelector("#ms-combo-use")?.addEventListener("click", () => {
+      const total = sheetCombo.reduce((acc, x) => acc + (Number(x.value) || 0), 0);
+      const label = sheetCombo.map((x) => x.name).join(" + ");
+      const lblEl = root.querySelector("#mr-label");
+      const poolEl = root.querySelector("#mr-pool");
+      if (lblEl) lblEl.value = label;
+      if (poolEl) poolEl.value = String(Math.max(1, total));
+      root.querySelector("#mesa-roll-form")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  }
+
+  if (showTimer && !mesaTimerInterval) {
+    mesaTimerInterval = setInterval(updateMesaTimerDom, 1000);
+  } else if (!showTimer && mesaTimerInterval) {
+    clearInterval(mesaTimerInterval);
+    mesaTimerInterval = null;
   }
 
   root.querySelector("#mesa-roll-form")?.addEventListener("submit", async (e) => {
@@ -567,6 +782,13 @@ function connectStream() {
 }
 
 async function init() {
+  const mesaThemeSel = document.getElementById("mesa-theme-select");
+  const initTheme = getSavedTheme();
+  applyTheme(initTheme);
+  if (mesaThemeSel) {
+    mesaThemeSel.value = initTheme;
+    mesaThemeSel.addEventListener("change", (e) => applyTheme(e.target.value));
+  }
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
   }
