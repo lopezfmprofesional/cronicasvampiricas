@@ -20,6 +20,7 @@ import {
   exportChronicleMarkdown,
   printMarkdownPreview,
 } from "../export_md.js";
+import { exportSceneMarkdown, exportScenesMarkdown, openImportScenesMdModal } from "../md_io.js";
 
 const viewFilter = { storyId: "", sessionId: "", status: "" };
 
@@ -270,6 +271,8 @@ export function renderScenesView(container, ctx) {
         </div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-sm" id="btn-export-scenes-md" title="Exportar escenas visibles a Markdown">📤 Escenas MD</button>
+        <button class="btn btn-sm" id="btn-import-scenes-md" title="Importar escenas desde archivo o plantilla Markdown">📥 Importar Escenas MD</button>
         <button class="btn btn-sm" id="btn-export-chron-md" title="Exportar resumen completo en Markdown">📄 Crónica MD</button>
         <button class="btn btn-sm" id="btn-print-chron" title="Vista imprimible / PDF">🖨 Imprimir</button>
         <button class="btn btn-crimson" id="btn-new-story">+ Nueva partida</button>
@@ -308,6 +311,45 @@ export function renderScenesView(container, ctx) {
   container.querySelector("#empty-new-session")?.addEventListener("click", () => openSessionModal(ctx, null, null));
   container.querySelector("#btn-new-scene")?.addEventListener("click", () => openSceneModal(ctx, null, viewFilter.sessionId ? Number(viewFilter.sessionId) : null));
   container.querySelector("#empty-new-scene")?.addEventListener("click", () => openSceneModal(ctx, null, null));
+
+  container.querySelector("#btn-export-scenes-md")?.addEventListener("click", () => {
+    const scenesToExport = allScenes.filter((sc) => {
+      if (ctx.state.hideSecrets && sc.is_secret) return false;
+      if (viewFilter.sessionId) {
+        const targetSess = allSessions.find((s) => String(s.id) === viewFilter.sessionId);
+        const matches = targetSess
+          ? (sc.session_id ? sc.session_id === targetSess.id : sc.session_number === targetSess.session_number)
+          : String(sc.session_id) === viewFilter.sessionId;
+        if (!matches) return false;
+      }
+      if (viewFilter.storyId) {
+        const inStory = allSessions.some(
+          (s) => String(s.story_id) === viewFilter.storyId
+            && (sc.session_id ? sc.session_id === s.id : sc.session_number === s.session_number),
+        );
+        if (!inStory) return false;
+      }
+      if (viewFilter.status && sc.status !== viewFilter.status) return false;
+      return true;
+    });
+    if (!scenesToExport.length) {
+      ctx.showToast("No hay escenas visibles para exportar.", "error");
+      return;
+    }
+    const md = exportScenesMarkdown(scenesToExport, charMap, ctx.state.hideSecrets);
+    const chronSlug = slugFilename(ctx.state.overview?.chronicle?.title, "cronica");
+    downloadTextFile(`escenas-${chronSlug}.md`, md);
+    ctx.showToast(`${scenesToExport.length} escena(s) exportada(s) a Markdown.`, "success");
+  });
+
+  container.querySelector("#btn-import-scenes-md")?.addEventListener("click", () => {
+    let defaultSess = viewFilter.sessionId ? Number(viewFilter.sessionId) : null;
+    if (!defaultSess && viewFilter.storyId) {
+      const firstInStory = allSessions.find((s) => String(s.story_id) === viewFilter.storyId);
+      if (firstInStory) defaultSess = firstInStory.id;
+    }
+    openImportScenesMdModal(ctx, { defaultSessionId: defaultSess });
+  });
 
   container.querySelector("#btn-export-chron-md")?.addEventListener("click", () => {
     const md = exportChronicleMarkdown(ctx.state.overview, ctx.state.hideSecrets);
@@ -473,6 +515,15 @@ export function renderScenesView(container, ctx) {
   });
 
   // Acciones de Escena (scenes)
+  container.querySelectorAll("[data-export-scene-md]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const sc = ctx.state.overview.scenes.find((s) => s.id === Number(btn.dataset.exportSceneMd));
+      if (!sc) return;
+      const md = exportSceneMarkdown(sc, charMap, ctx.state.hideSecrets);
+      downloadTextFile(`escena-${sc.scene_order || 1}-${slugFilename(sc.title)}.md`, md);
+      ctx.showToast(`Escena «${sc.title}» exportada a Markdown.`, "success");
+    });
+  });
   container.querySelectorAll("[data-edit-scene]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const sc = ctx.state.overview.scenes.find((s) => s.id === Number(btn.dataset.editScene));
@@ -702,6 +753,7 @@ function renderSceneCard(sc, charMap, hideSecrets, reorder = null, linkedKps = [
             ${SCENE_STATUSES.map((st) => `<option value="${st}" ${sc.status === st ? "selected" : ""}>${st}</option>`).join("")}
           </select>
           <button class="btn btn-xs btn-crimson" data-roll-scene="${sc.id}" title="Tirar para esta escena">⚄</button>
+          <button class="icon-btn" data-export-scene-md="${sc.id}" title="Exportar esta escena a Markdown">📄</button>
           <button class="icon-btn" data-edit-scene="${sc.id}" title="Editar">✎</button>
           <button class="icon-btn" data-del-scene="${sc.id}" title="Eliminar">🗑</button>
         </div>

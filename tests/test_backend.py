@@ -220,6 +220,7 @@ class TestDatabaseAndAPI(unittest.TestCase):
             "/js/views/codex.js",
             "/js/views/timeline.js",
             "/js/hunting.js",
+            "/js/md_io.js",
         ]:
             st, h, content = self._req("GET", asset)
             self.assertEqual(st, 200, f"Fallo cargando {asset}")

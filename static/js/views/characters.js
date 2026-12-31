@@ -23,6 +23,8 @@ import {
 import { openCharacterSheetModal } from "./sheet.js";
 import { openQuickNpcModal, saveCharacterAsTemplate } from "../npc_templates.js";
 import { openCharacterWizardModal } from "./wizard.js";
+import { exportCharactersMarkdown, openImportCharactersMdModal } from "../md_io.js";
+import { downloadTextFile, slugFilename } from "../export_md.js";
 
 const filters = {
   pc: { search: "", clan: "", status: "" },
@@ -72,6 +74,8 @@ export function renderCharactersView(container, ctx, mode = "pc") {
         </div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-sm" id="btn-export-chars-md" title="Exportar la lista visible a Markdown">📤 Exportar MD</button>
+        <button class="btn btn-sm" id="btn-import-chars-md" title="Importar desde archivo o plantilla Markdown">📥 Importar MD</button>
         ${isPcView
           ? `<button class="btn btn-gold" id="btn-wizard-char">✨ Asistente PJ</button>
              <button class="btn btn-crimson" id="btn-new-char">+ Nuevo PJ</button>`
@@ -146,7 +150,20 @@ export function renderCharactersView(container, ctx, mode = "pc") {
     renderCharactersView(container, ctx, mode);
   });
 
-  // Crear
+  // Crear e importar/exportar MD
+  container.querySelector("#btn-export-chars-md")?.addEventListener("click", () => {
+    if (!filtered.length) {
+      ctx.showToast("No hay fichas visibles para exportar.", "error");
+      return;
+    }
+    const md = exportCharactersMarkdown(filtered, edition, ctx.state.hideSecrets);
+    const chronSlug = slugFilename(ctx.state.overview?.chronicle?.title, "cronica");
+    const kind = isPcView ? "pjs" : "pnjs";
+    downloadTextFile(`${kind}-${chronSlug}.md`, md);
+    ctx.showToast(`${filtered.length} ficha(s) exportada(s) a Markdown.`, "success");
+  });
+  container.querySelector("#btn-import-chars-md")?.addEventListener("click", () =>
+    openImportCharactersMdModal(ctx, { defaultRole: isPcView ? "pc" : "npc" }));
   container.querySelector("#btn-wizard-char")?.addEventListener("click", () =>
     openCharacterWizardModal(ctx));
   container.querySelector("#btn-new-char")?.addEventListener("click", () =>
