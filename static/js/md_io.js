@@ -49,8 +49,8 @@ function parseRoleEs(val, fallback = "npc") {
   const n = normKey(val);
   if (!n) return fallback;
   if (n.includes("antag")) return "antagonist";
-  if (n === "pc" || n === "pj" || n.includes("jugador")) return "pc";
-  if (n === "npc" || n === "pnj" || n.includes("no jugador") || n.includes("masilla")) return "npc";
+  if (/^(pc|pj)\b/.test(n) || n.includes("jugador")) return "pc";
+  if (/^(npc|pnj)\b/.test(n) || n.includes("no jugador") || n.includes("masilla")) return "npc";
   return fallback;
 }
 
@@ -797,7 +797,32 @@ export function exportScenesMarkdown(scenes = [], charMap = new Map(), hideSecre
 // Parsers tolerantes desde Markdown
 // ---------------------------------------------------------------------------
 
-function parseRatedTraitList(lines, targetMap, maxVal = 5) {
+const CLASSIC_SKILL_ALIASES = {
+  actuar: { targets: ["Interpretación"], implicitSpec: "" },
+  musica: { targets: ["Interpretación"], implicitSpec: "Música" },
+  seguridad: { targets: ["Latrocinio"], implicitSpec: "" },
+  reparar: { targets: ["Artesanía"], implicitSpec: "" },
+  esquivar: { targets: ["Atletismo"], implicitSpec: "Esquivar" },
+  conducir: { targets: ["Conducir", "Montar"], implicitSpec: "" },
+  "armas de fuego": { targets: ["Armas de Fuego", "Arquería"], implicitSpec: "" },
+  informatica: { targets: ["Informática", "Tecnología"], implicitSpec: "" },
+  empatia: { targets: ["Empatía", "Perspicacia"], implicitSpec: "" },
+  alerta: { targets: ["Alerta", "Consciencia"], implicitSpec: "" },
+  expresion: { targets: ["Expresión", "Interpretación", "Persuasión"], implicitSpec: "" },
+};
+
+function pushSpecialtyUnique(list, skill, name) {
+  const s = String(skill || "").trim();
+  const n = String(name || "").trim();
+  if (!n) return;
+  const ks = normKey(s);
+  const kn = normKey(n);
+  if (list.some((sp) => normKey(sp.skill) === ks && normKey(sp.name) === kn)) return;
+  list.push({ skill: s, name: n });
+}
+
+function parseRatedTraitList(lines, targetMap, maxVal = 5, options = {}) {
+  const { specialtiesOut = null, aliases = null, unmatchedOut = null } = options;
   for (const raw of lines) {
     let body = raw.trim().replace(/^[-*+]\s+/, "");
     if (!body || /^\(ninguna\)$/i.test(body)) continue;
@@ -810,15 +835,58 @@ function parseRatedTraitList(lines, targetMap, maxVal = 5) {
     const tokens = body.split(/[·,;|]/).map((t) => t.trim()).filter(Boolean);
     for (const tok of tokens) {
       if (/^\(ninguna\)$/i.test(tok)) continue;
-      // Soportar "Fuerza 3", "Fuerza: 3", "**Conciencia / Convicción:** 4"
+      // Soportar "Fuerza 3", "Manipulación (Retorcido) 4", "**Conciencia / Convicción:** 4"
       const cleanedTok = tok.replace(/\*\*/g, "").trim();
       const m = cleanedTok.match(/^(.+?)\s*[:=]?\s*(\d+)\s*(?:\/\s*\d+)?$/);
       if (!m) continue;
       const rawName = m[1].replace(/[:*]+$/g, "").trim();
       const val = clampInt(m[2], 0, maxVal, 0);
-      const canon = matchCanonical(targetMap, rawName);
-      if (canon) targetMap[canon] = val;
-      else if (rawName) targetMap[rawName] = val;
+      const specM = rawName.match(/^(.+?)\s*\(([^)]+)\)\s*$/);
+      const baseName = specM ? specM[1].trim() : rawName;
+      const inlineSpec = specM ? specM[2].trim() : "";
+
+      const canon = matchCanonical(targetMap, baseName);
+      if (canon) {
+        targetMap[canon] = val;
+        if (inlineSpec && specialtiesOut) {
+          pushSpecialtyUnique(specialtiesOut, canon, inlineSpec);
+        }
+        continue;
+      }
+
+      if (aliases) {
+        const aliasEntry = aliases[normKey(baseName)];
+        let aliasTarget = null;
+        if (aliasEntry && Array.isArray(aliasEntry.targets)) {
+          for (const candidate of aliasEntry.targets) {
+            const hit = matchCanonical(targetMap, candidate);
+            if (hit) {
+              aliasTarget = hit;
+              break;
+            }
+          }
+        }
+        if (aliasTarget) {
+          targetMap[aliasTarget] = Math.max(Number(targetMap[aliasTarget] || 0), val);
+          if (specialtiesOut) {
+            if (inlineSpec) {
+              const combined = aliasEntry.implicitSpec
+                ? `${aliasEntry.implicitSpec}: ${inlineSpec}`
+                : inlineSpec;
+              pushSpecialtyUnique(specialtiesOut, aliasTarget, combined);
+            } else if (aliasEntry.implicitSpec) {
+              pushSpecialtyUnique(specialtiesOut, aliasTarget, aliasEntry.implicitSpec);
+            }
+          }
+          continue;
+        }
+      }
+
+      if (unmatchedOut) {
+        unmatchedOut.push({ name: baseName, rating: val, spec: inlineSpec });
+      } else if (baseName) {
+        targetMap[baseName] = val;
+      }
     }
   }
 }
@@ -949,6 +1017,7 @@ export function parseCharactersMarkdown(mdText, edition = "V5", { defaultRole = 
     }
 
     const freeMerits = [];
+    const unmatchedSkills = [];
     for (const sec of sections) {
       const k = sec.key;
       const bodyText = sec.lines.join("\n").trim();
@@ -989,9 +1058,15 @@ export function parseCharactersMarkdown(mdText, edition = "V5", { defaultRole = 
           }
         }
       } else if (k === "atributos") {
-        parseRatedTraitList(sec.lines, ch.traits.attributes, 5);
+        parseRatedTraitList(sec.lines, ch.traits.attributes, 5, {
+          specialtiesOut: ch.traits.specialties,
+        });
       } else if (k === "habilidades") {
-        parseRatedTraitList(sec.lines, ch.traits.skills, 5);
+        parseRatedTraitList(sec.lines, ch.traits.skills, 5, {
+          specialtiesOut: ch.traits.specialties,
+          aliases: CLASSIC_SKILL_ALIASES,
+          unmatchedOut: unmatchedSkills,
+        });
       } else if (k === "virtudes") {
         parseRatedTraitList(sec.lines, ch.traits.virtues, 5);
       } else if (k === "disciplinas" || k.startsWith("disciplinas y poderes")) {
@@ -1012,8 +1087,8 @@ export function parseCharactersMarkdown(mdText, edition = "V5", { defaultRole = 
           const item = raw.trim().replace(/^[-*+]\s+/, "");
           if (!item) continue;
           const m = item.match(/^\*\*([^*]+?)(?::)?\*\*\s*:?\s*(.+)$/) || item.match(/^([^:]{1,40}):\s*(.+)$/);
-          if (m) ch.traits.specialties.push({ skill: m[1].replace(/:$/, "").trim(), name: m[2].trim() });
-          else ch.traits.specialties.push({ skill: "", name: item });
+          if (m) pushSpecialtyUnique(ch.traits.specialties, m[1].replace(/:$/, "").trim(), m[2].trim());
+          else pushSpecialtyUnique(ch.traits.specialties, "", item);
         }
       } else if (k.includes("ventajas") || k.includes("trasfondos") || k.includes("defectos") || k.includes("meritos")) {
         for (const raw of sec.lines) {
@@ -1086,6 +1161,20 @@ export function parseCharactersMarkdown(mdText, edition = "V5", { defaultRole = 
         ch.secret_notes = bodyText;
       } else if (k === "notas" || k.includes("notas publicas")) {
         ch.notes = bodyText;
+      }
+    }
+
+    for (const u of unmatchedSkills) {
+      if (u.rating > 0) {
+        ch.traits.advantages.push({
+          kind: "Habilidad",
+          name: u.name,
+          rating: clampInt(u.rating, 1, 5, 1),
+          notes: u.spec ? `Especialidad: ${u.spec}` : "Habilidad secundaria",
+        });
+        if (u.spec) {
+          pushSpecialtyUnique(ch.traits.specialties, u.name, u.spec);
+        }
       }
     }
 
@@ -1294,6 +1383,7 @@ export function openImportCharactersMdModal(ctx, { defaultRole = "npc" } = {}) {
                     <span class="badge ${c.role === "pc" ? "badge-gold" : c.role === "antagonist" ? "badge-crimson" : "badge-violet"}">${roleLabel(c.role)}</span>
                     ${c.role !== "pc" ? `<span class="badge ${threatBadgeClass(c.threat_level)}">${escapeHtml(c.threat_level)}</span>` : ""}
                     ${c.disciplines.length ? `<span class="badge mono">${c.disciplines.length} disc.</span>` : ""}
+                    ${c.traits.specialties.length ? `<span class="badge mono">${c.traits.specialties.length} esp.</span>` : ""}
                     ${c.traits.advantages.length ? `<span class="badge mono">${c.traits.advantages.length} vent.</span>` : ""}
                     ${c.is_secret ? `<span class="badge badge-secret">Oculto</span>` : ""}
                   </div>
