@@ -1206,6 +1206,30 @@ function bindGlobalEvents() {
     document.getElementById("sidebar").classList.toggle("open");
   });
 
+  const appShell = document.querySelector(".app-shell");
+  const collapseBtn = document.getElementById("btn-collapse-sidebar");
+  const applySidebarCollapsed = (collapsed) => {
+    if (!appShell || !collapseBtn) return;
+    appShell.classList.toggle("sidebar-collapsed", collapsed);
+    collapseBtn.textContent = collapsed ? "»" : "«";
+    collapseBtn.title = collapsed ? "Expandir barra lateral" : "Encoger barra lateral";
+    try {
+      localStorage.setItem("vtm_sidebar_collapsed", collapsed ? "1" : "0");
+    } catch {
+      // ignorar cuota
+    }
+  };
+  let initialCollapsed = false;
+  try {
+    initialCollapsed = localStorage.getItem("vtm_sidebar_collapsed") === "1";
+  } catch {
+    initialCollapsed = false;
+  }
+  applySidebarCollapsed(initialCollapsed);
+  collapseBtn?.addEventListener("click", () => {
+    applySidebarCollapsed(!appShell.classList.contains("sidebar-collapsed"));
+  });
+
   document.getElementById("chronicle-select").addEventListener("change", (e) => {
     if (e.target.value) selectChronicle(Number(e.target.value));
   });

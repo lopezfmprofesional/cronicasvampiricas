@@ -1,6 +1,6 @@
 // Vista unificada jerárquica: Crónica -> Partida -> Sesión -> Escenas
 
-import { getStories, getSessions, getScenes, getCharacters } from "../state.js";
+import { getStories, getSessions, getScenes, getCharacters, getKeyPoints } from "../state.js";
 import {
   STORY_STATUSES,
   SCENE_TYPES,
@@ -11,6 +11,7 @@ import {
 } from "../utils.js";
 import { openCharacterSheetModal } from "./sheet.js";
 import { openSessionModal } from "./sessions.js";
+import { openKeyPointModal } from "./keypoints.js";
 import {
   downloadTextFile,
   slugFilename,
@@ -57,6 +58,13 @@ export function renderScenesView(container, ctx) {
   const allStories = getStories();
   const allSessions = getSessions();
   const allScenes = getScenes();
+  const allKeyPoints = getKeyPoints();
+  const kpsByScene = new Map();
+  for (const kp of allKeyPoints) {
+    if (!kp.scene_id) continue;
+    if (!kpsByScene.has(kp.scene_id)) kpsByScene.set(kp.scene_id, []);
+    kpsByScene.get(kp.scene_id).push(kp);
+  }
   const storyMap = new Map(allStories.map((st) => [st.id, st]));
   const charMap = new Map(ctx.state.overview.characters.map((c) => [c.id, c]));
   const totalXp = (ctx.state.overview.sessions || []).reduce((sum, s) => sum + (Number(s.xp_awarded) || 0), 0);
@@ -145,7 +153,7 @@ export function renderScenesView(container, ctx) {
                   canMoveUp: !viewFilter.status && idx > 0,
                   canMoveDown: !viewFilter.status && idx < filteredScenes.length - 1,
                   sessionId: sess.id,
-                })).join("")}</div>`
+                }, kpsByScene.get(sc.id) || [])).join("")}</div>`
               : `<div class="partida-scenes-empty">
                    <span>${viewFilter.status ? "Ninguna escena coincide con el filtro de estado." : "Esta sesión todavía no tiene escenas."}</span>
                    <button class="btn btn-xs btn-gold" data-add-scene-to="${sess.id}">+ Añadir primera escena</button>
@@ -246,7 +254,7 @@ export function renderScenesView(container, ctx) {
             <span class="badge badge-amber">${orphanScenes.length}</span>
           </div>
           <div class="scene-list">
-            ${orphanScenes.map((sc) => renderSceneCard(sc, charMap, ctx.state.hideSecrets)).join("")}
+            ${orphanScenes.map((sc) => renderSceneCard(sc, charMap, ctx.state.hideSecrets, null, kpsByScene.get(sc.id) || [])).join("")}
           </div>
         </section>`;
     }
@@ -493,6 +501,31 @@ export function renderScenesView(container, ctx) {
   container.querySelectorAll("[data-open-sheet]").forEach((btn) => {
     btn.addEventListener("click", () => openCharacterSheetModal(ctx, Number(btn.dataset.openSheet)));
   });
+  container.querySelectorAll("[data-open-kp]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const kp = (ctx.state.overview.key_points || []).find((k) => k.id === Number(btn.dataset.openKp));
+      if (kp) openKeyPointModal(ctx, kp);
+    });
+  });
+  container.querySelectorAll("[data-add-kp-scene]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const sc = (ctx.state.overview.scenes || []).find((s) => s.id === Number(btn.dataset.addKpScene));
+      if (!sc) return;
+      openKeyPointModal(ctx, {
+        scene_id: sc.id,
+        category: "Pista",
+        visibility: "Oculto",
+        importance: "Media",
+        title: "",
+        description: "",
+        character_ids: [...(sc.character_ids || [])],
+        boon_type: "Menor",
+        boon_status: "Pendiente",
+        boon_debtor: "",
+        boon_creditor: "",
+      });
+    });
+  });
   container.querySelectorAll("[data-del-scene]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const sc = ctx.state.overview.scenes.find((s) => s.id === Number(btn.dataset.delScene));
@@ -601,12 +634,29 @@ export function openStoryModal(ctx, existing = null) {
   });
 }
 
-function renderSceneCard(sc, charMap, hideSecrets, reorder = null) {
+function renderSceneCard(sc, charMap, hideSecrets, reorder = null, linkedKps = []) {
   const tags = (sc.character_ids || [])
     .map((id) => charMap.get(id))
     .filter((c) => c && (!hideSecrets || !c.is_secret))
     .map((c) => `<button type="button" class="badge badge-click ${c.role === "pc" ? "badge-gold" : c.role === "antagonist" ? "badge-crimson" : "badge-violet"}" data-open-sheet="${c.id}" title="Abrir hoja de ${escapeHtml(c.name)}">${escapeHtml(c.name)}</button>`)
     .join("");
+
+  const kpChipClass = (kp) => {
+    if (kp.is_secret || kp.category === "Ruptura de Mascarada") return "badge-crimson";
+    if (kp.visibility === "Revelado") return "badge-gold";
+    if (kp.visibility === "Sospechado") return "badge-violet";
+    return "";
+  };
+
+  const kpsHtml = `
+    <div class="scene-kps-strip">
+      <span class="scene-kps-label">✦ Puntos clave:</span>
+      ${linkedKps.map((kp) => `
+        <button type="button" class="badge badge-click kp-link-chip ${kpChipClass(kp)}" data-open-kp="${kp.id}" title="${escapeHtml(kp.category)} · ${escapeHtml(kp.visibility)}${kp.description ? ` — ${escapeHtml(kp.description.slice(0, 120))}` : ""}">
+          ✦ ${escapeHtml(kp.title)} <span class="kp-link-vis">(${escapeHtml(kp.visibility)})</span>
+        </button>`).join("")}
+      <button type="button" class="btn btn-xs btn-ghost" data-add-kp-scene="${sc.id}" title="Añadir un punto clave vinculado a esta escena">+ ✦</button>
+    </div>`;
 
   const reorderBtns = reorder ? `
     <button type="button" class="icon-btn" data-move-scene-up="${sc.id}" data-sess-id="${reorder.sessionId}" ${reorder.canMoveUp ? "" : "disabled"} title="Subir escena" style="width:24px;height:24px;font-size:0.7rem">▲</button>
@@ -647,6 +697,7 @@ function renderSceneCard(sc, charMap, hideSecrets, reorder = null) {
       </div>
 
       ${tags ? `<div class="badges" style="margin-top:10px">${tags}</div>` : ""}
+      ${kpsHtml}
 
       ${!hideSecrets && sc.secret_notes ? `
         <div class="secret-box">

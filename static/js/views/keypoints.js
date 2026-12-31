@@ -70,7 +70,7 @@ export function renderKeyPointsView(container, ctx) {
                   ${kp.is_secret ? `<span class="badge badge-secret">Secreto</span>` : ""}
                 </div>
                 <h3>${escapeHtml(kp.title)}</h3>
-                ${sc ? `<div class="muted" style="font-size:0.78rem">Escena: Sesión ${sc.session_number} — ${escapeHtml(sc.title)}</div>` : ""}
+                ${sc ? `<div style="font-size:0.78rem;margin-top:2px"><button type="button" class="link-btn muted" data-go-scenes="1" title="Ver en Partidas y Sesiones">❖ Escena: Sesión ${sc.session_number} — ${escapeHtml(sc.title)}</button></div>` : ""}
               </div>
               <div class="card-actions">
                 <select data-kp-vis="${kp.id}" style="background:var(--bg-input);border:1px solid var(--border-strong);color:var(--text);border-radius:6px;padding:3px 6px;font-size:0.76rem">
@@ -325,6 +325,9 @@ export function renderKeyPointsView(container, ctx) {
   container.querySelectorAll("[data-open-sheet]").forEach((btn) => {
     btn.addEventListener("click", () => openCharacterSheetModal(ctx, Number(btn.dataset.openSheet)));
   });
+  container.querySelectorAll("[data-go-scenes]").forEach((btn) => {
+    btn.addEventListener("click", () => ctx.navigate("scenes"));
+  });
   container.querySelectorAll("[data-del-kp]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const kp = ctx.state.overview.key_points.find((k) => k.id === Number(btn.dataset.delKp));
@@ -341,7 +344,7 @@ export function renderKeyPointsView(container, ctx) {
   });
 }
 
-function openKeyPointModal(ctx, existing = null) {
+export function openKeyPointModal(ctx, existing = null) {
   const isEdit = Boolean(existing && existing.id);
   const kp = existing || {
     category: "Pista",
