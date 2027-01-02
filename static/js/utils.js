@@ -609,9 +609,11 @@ export function normalizeTraits(rawTraits, edition = "V5") {
   let xp_total = 0;
   let xp_spent = 0;
   let xp_log = [];
+  let powers = [];
+  let rituals = [];
 
   // Retrocompatibilidad con formato plano antiguo { "Fuerza": 2, ... }
-  const isStructured = ("attributes" in src) || ("skills" in src) || ("virtues" in src) || ("specialties" in src) || ("merits_flaws" in src) || ("advantages" in src) || ("road_name" in src) || ("court_title" in src) || ("gear" in src) || ("retainers" in src) || ("xp_total" in src);
+  const isStructured = ("attributes" in src) || ("skills" in src) || ("virtues" in src) || ("specialties" in src) || ("merits_flaws" in src) || ("advantages" in src) || ("road_name" in src) || ("court_title" in src) || ("gear" in src) || ("retainers" in src) || ("xp_total" in src) || ("powers" in src) || ("rituals" in src);
   if (isStructured) {
     attributes = { ...(src.attributes || {}) };
     skills = { ...(src.skills || {}) };
@@ -635,6 +637,28 @@ export function normalizeTraits(rawTraits, edition = "V5") {
     xp_total = Number(src.xp_total) || 0;
     xp_spent = Number(src.xp_spent) || 0;
     xp_log = Array.isArray(src.xp_log) ? src.xp_log.map((x) => ({ ...x })) : [];
+    powers = Array.isArray(src.powers)
+      ? src.powers.filter((p) => p && typeof p === "object" && String(p.name || "").trim()).map((p) => ({
+          discipline: String(p.discipline || "").trim(),
+          level: Math.max(1, Math.min(10, Number(p.level) || 1)),
+          name: String(p.name || "").trim(),
+          roll: String(p.roll || "").trim(),
+          attr: String(p.attr || "").trim(),
+          trait: String(p.trait || "").trim(),
+          notes: String(p.notes || "").trim(),
+        }))
+      : [];
+    rituals = Array.isArray(src.rituals)
+      ? src.rituals.filter((r) => r && typeof r === "object" && String(r.name || "").trim()).map((r) => ({
+          tradition: String(r.tradition || "").trim(),
+          level: Math.max(1, Math.min(10, Number(r.level) || 1)),
+          name: String(r.name || "").trim(),
+          roll: String(r.roll || "").trim(),
+          attr: String(r.attr || "").trim(),
+          trait: String(r.trait || "").trim(),
+          notes: String(r.notes || "").trim(),
+        }))
+      : [];
   } else {
     for (const [k, v] of Object.entries(src)) {
       if (typeof v === "number") attributes[k] = v;
@@ -660,7 +684,7 @@ export function normalizeTraits(rawTraits, edition = "V5") {
     }
   }
 
-  return { attributes, skills, virtues, specialties, merits_flaws, advantages, road_name, court_title, gear, retainers, xp_total, xp_spent, xp_log };
+  return { attributes, skills, virtues, specialties, merits_flaws, advantages, road_name, court_title, gear, retainers, xp_total, xp_spent, xp_log, powers, rituals };
 }
 
 export function getTraitValue(character, traitName, edition = "V5") {

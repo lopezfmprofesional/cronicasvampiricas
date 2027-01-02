@@ -25,6 +25,135 @@ function nodeStroke(role) {
   return "#a78bfa";
 }
 
+function parseGenNum(genStr) {
+  const m = String(genStr || "").match(/(\d{1,2})/);
+  return m ? Number(m[1]) : 99;
+}
+
+function renderGenealogyTreeSvg(chars, rels) {
+  if (!chars.length) return `<p class="muted" style="padding:20px">Sin personajes para construir el árbol genealógico.</p>`;
+  const byName = new Map();
+  for (const c of chars) {
+    byName.set(c.name.toLowerCase().trim(), c);
+    if (c.alias) byName.set(c.alias.toLowerCase().trim(), c);
+  }
+  const virtualNodes = new Map();
+  const edges = [];
+  const edgeKeys = new Set();
+  const addEdge = (parentKey, childKey) => {
+    const k = `${parentKey}->${childKey}`;
+    if (parentKey === childKey || edgeKeys.has(k)) return;
+    edgeKeys.add(k);
+    edges.push({ from: parentKey, to: childKey });
+  };
+
+  for (const c of chars) {
+    const sireName = String(c.sire || "").trim();
+    if (!sireName || sireName === "—") continue;
+    const hit = byName.get(sireName.toLowerCase());
+    if (hit) {
+      addEdge(`c-${hit.id}`, `c-${c.id}`);
+    } else {
+      const vk = `v-${sireName.toLowerCase()}`;
+      if (!virtualNodes.has(vk)) {
+        const childGen = parseGenNum(c.generation);
+        virtualNodes.set(vk, {
+          key: vk,
+          name: sireName,
+          sub: "Sire externo",
+          gen: childGen < 90 ? Math.max(3, childGen - 1) : 98,
+          virtual: true,
+        });
+      }
+      addEdge(vk, `c-${c.id}`);
+    }
+  }
+  for (const r of rels || []) {
+    if (r.rel_type === "Sire / Chiquillo") {
+      addEdge(`c-${r.source_id}`, `c-${r.target_id}`);
+    }
+  }
+
+  const allNodes = [
+    ...chars.map((c) => ({
+      key: `c-${c.id}`,
+      id: c.id,
+      name: c.name,
+      sub: c.clan || roleLabel(c.role),
+      role: c.role,
+      gen: parseGenNum(c.generation),
+      virtual: false,
+    })),
+    ...virtualNodes.values(),
+  ];
+
+  const byGen = new Map();
+  for (const n of allNodes) {
+    if (!byGen.has(n.gen)) byGen.set(n.gen, []);
+    byGen.get(n.gen).push(n);
+  }
+  const genKeys = [...byGen.keys()].sort((a, b) => a - b);
+  const rowH = 104;
+  const colW = 148;
+  const maxCols = Math.max(1, ...genKeys.map((g) => byGen.get(g).length));
+  const width = Math.max(820, maxCols * colW + 140);
+  const height = Math.max(420, genKeys.length * rowH + 80);
+
+  const pos = new Map();
+  genKeys.forEach((gk, rIdx) => {
+    const row = byGen.get(gk).sort((a, b) => a.name.localeCompare(b.name, "es"));
+    const y = 60 + rIdx * rowH;
+    const startX = (width - (row.length - 1) * colW) / 2;
+    row.forEach((n, cIdx) => {
+      pos.set(n.key, { x: startX + cIdx * colW, y });
+    });
+  });
+
+  const bandsSvg = genKeys.map((gk, rIdx) => {
+    const y = 60 + rIdx * rowH;
+    const label = gk === 99 ? "Sin gen." : gk === 98 ? "Sire ext." : `${gk}.ª Gen.`;
+    return `
+      <line x1="16" y1="${y}" x2="${width - 16}" y2="${y}" stroke="rgba(200,160,85,0.12)" stroke-dasharray="4,4" />
+      <text x="14" y="${y - 26}" fill="#c8a055" font-size="10.5" font-weight="700">${escapeHtml(label)}</text>`;
+  }).join("");
+
+  const edgesSvg = edges.map((e) => {
+    const p1 = pos.get(e.from);
+    const p2 = pos.get(e.to);
+    if (!p1 || !p2) return "";
+    const midY = (p1.y + p2.y) / 2;
+    return `<path d="M ${p1.x} ${p1.y + 20} C ${p1.x} ${midY}, ${p2.x} ${midY}, ${p2.x} ${p2.y - 20}" fill="none" stroke="#c8a055" stroke-opacity="0.72" stroke-width="1.8" marker-end="url(#tree-arrow)" />`;
+  }).join("");
+
+  const nodesSvg = allNodes.map((n) => {
+    const p = pos.get(n.key);
+    const stroke = n.virtual ? "#8b8495" : nodeStroke(n.role);
+    const fill = n.virtual ? "#191620" : nodeFill(n.role);
+    const shortName = n.name.length > 18 ? `${n.name.slice(0, 17)}…` : n.name;
+    return `
+      <g transform="translate(${p.x}, ${p.y})" ${n.virtual ? "" : `data-tree-char="${n.id}" style="cursor:pointer"`}>
+        <title>${escapeHtml(n.name)}${n.virtual ? " (Sire externo)" : " — clic para abrir ficha"}</title>
+        <rect x="-64" y="-20" width="128" height="40" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="1.8" ${n.virtual ? 'stroke-dasharray="4,3"' : ""} />
+        <text y="-3" text-anchor="middle" fill="#f5f0e8" font-size="11" font-weight="600">${escapeHtml(shortName)}</text>
+        <text y="12" text-anchor="middle" fill="#9b8fa6" font-size="9.2">${escapeHtml(n.sub)}</text>
+      </g>`;
+  }).join("");
+
+  return `
+    <div style="overflow-x:auto;padding:8px">
+      <svg class="genealogy-svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Árbol genealógico por generación">
+        <defs>
+          <marker id="tree-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,1 L7,4 L0,7 Z" fill="#c8a055" />
+          </marker>
+        </defs>
+        ${bandsSvg}
+        ${edgesSvg}
+        ${nodesSvg}
+      </svg>
+    </div>`;
+}
+
 export function renderRelationsView(container, ctx) {
   const chars = getCharacters();
   const allRels = getRelationships();
@@ -206,6 +335,7 @@ export function renderRelationsView(container, ctx) {
       <div class="dice-mode-tabs" style="margin:0">
         <button class="dice-tab ${graphMode === "all" ? "active" : ""}" data-gmode="all">Todos</button>
         <button class="dice-tab ${graphMode === "lineage" ? "active" : ""}" data-gmode="lineage">Linajes</button>
+        <button class="dice-tab ${graphMode === "tree" ? "active" : ""}" data-gmode="tree">🌳 Árbol Gen.</button>
         <button class="dice-tab ${graphMode === "bonds" ? "active" : ""}" data-gmode="bonds">Vínculos de Sangre</button>
         <button class="dice-tab ${graphMode === "court" ? "active" : ""}" data-gmode="court">Organigrama Corte</button>
       </div>
@@ -220,10 +350,10 @@ export function renderRelationsView(container, ctx) {
             <span class="badge badge-crimson">● Antagonista</span>
             <span class="muted" style="font-size:0.76rem">Discontinua = secreto</span>
           </div>
-          ${graphMode !== "court" ? `<button class="btn btn-sm" id="btn-auto-layout">◎ Distribuir en círculo</button>` : ""}
+          ${graphMode !== "court" && graphMode !== "tree" ? `<button class="btn btn-sm" id="btn-auto-layout">◎ Distribuir en círculo</button>` : ""}
         </div>
 
-        ${graphMode === "court" ? courtHtml : `
+        ${graphMode === "court" ? courtHtml : graphMode === "tree" ? renderGenealogyTreeSvg(chars, allRels) : `
           <svg id="relations-svg" viewBox="${-viewW / 2} ${-viewH / 2} ${viewW} ${viewH}" role="img" aria-label="Grafo de relaciones">
             <defs>${markerDefs}${portraitClips}</defs>
             <g id="edges-layer">${edgesSvg}</g>
@@ -299,6 +429,9 @@ export function renderRelationsView(container, ctx) {
   });
   container.querySelectorAll("[data-open-court-sheet]").forEach((btn) => {
     btn.addEventListener("click", () => openCharacterSheetModal(ctx, Number(btn.dataset.openCourtSheet)));
+  });
+  container.querySelectorAll("[data-tree-char]").forEach((el) => {
+    el.addEventListener("click", () => openCharacterSheetModal(ctx, Number(el.dataset.treeChar)));
   });
   container.querySelectorAll("[data-court-id]").forEach((inp) => {
     inp.addEventListener("change", async () => {

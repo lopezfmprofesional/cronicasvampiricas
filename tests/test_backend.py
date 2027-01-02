@@ -225,6 +225,9 @@ class TestDatabaseAndAPI(unittest.TestCase):
             "/js/beast_checks.js",
             "/js/command_palette.js",
             "/js/views/live_scene.js",
+            "/js/tags.js",
+            "/js/survival_guide.js",
+            "/js/views/rumors_downtime.js",
         ]:
             st, h, content = self._req("GET", asset)
             self.assertEqual(st, 200, f"Fallo cargando {asset}")
@@ -567,6 +570,103 @@ class TestDatabaseAndAPI(unittest.TestCase):
             self.assertEqual(ov_m["chronicle"]["spotlight"], {})
             self.assertEqual(ov_m["scenes"][0]["image_url"], "")
             self.assertEqual(ov_m["hunt_logs"], [])
+
+    def test_zip_portable_rumors_downtime_tags_and_powers(self):
+        import io as _io
+        import zipfile as _zf
+
+        st, _, ch = self._req("POST", "/api/chronicles", {"title": "ZIP Test", "edition": "V20"})
+        self.assertEqual(st, 201)
+        cid = ch["id"]
+
+        # Subir PNG 1x1 y usarlo en retrato y escena
+        tiny_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        st, _, up = self._req("POST", "/api/uploads", {"filename": "zip_test.png", "data_url": tiny_png})
+        self.assertEqual(st, 201)
+
+        st, _, pc = self._req("POST", f"/api/chronicles/{cid}/characters", {
+            "role": "pc", "name": "Marcos", "portrait_url": up["url"], "tags": "eliseo, protagonista",
+        })
+        self.assertEqual(st, 201)
+        st, _, _ = self._req("PATCH", f"/api/characters/{pc['id']}/traits", {
+            "powers": [{"discipline": "Dominación", "level": 1, "name": "Orden", "roll": "Carisma + Dominación", "attr": "Carisma", "trait": "Dominación"}],
+            "rituals": [{"tradition": "Taumaturgia", "level": 1, "name": "Defensa del Refugio Sagrado", "roll": "Inteligencia + Ocultismo", "attr": "Inteligencia", "trait": "Ocultismo"}],
+        })
+        self.assertEqual(st, 200)
+
+        st, _, sc = self._req("POST", f"/api/chronicles/{cid}/scenes", {
+            "title": "Noche de prueba", "image_url": up["url"], "tags": "eliseo",
+        })
+        self.assertEqual(st, 201)
+
+        # Rumores (1 público -> debe ocultar truth_level en /mesa; 1 secreto)
+        st, _, r_pub = self._req("POST", f"/api/chronicles/{cid}/rumors", {
+            "title": "Rumor público", "content": "Se vio fuego.", "truth_level": "Falso", "show_on_mesa": True, "tags": "eliseo",
+        })
+        st2, _, _ = self._req("POST", f"/api/chronicles/{cid}/rumors", {
+            "title": "Rumor secreto", "truth_level": "Verdadero", "show_on_mesa": True, "is_secret": True,
+        })
+        self.assertEqual((st, st2), (201, 201))
+
+        st, _, pub = self._req("GET", f"/api/public/chronicles/{cid}/table")
+        self.assertEqual(st, 200)
+        self.assertEqual(len(pub["rumors"]), 1)
+        self.assertEqual(pub["rumors"][0]["title"], "Rumor público")
+        self.assertNotIn("truth_level", pub["rumors"][0])
+
+        # Downtime CRUD
+        st, _, dt = self._req("POST", f"/api/chronicles/{cid}/downtime", {
+            "character_id": pc["id"], "title": "Traducir grimorio", "target_steps": 4, "progress": 1,
+        })
+        self.assertEqual(st, 201)
+        self.assertEqual(dt["character_name"], "Marcos")
+        st, _, dt_up = self._req("PUT", f"/api/downtime/{dt['id']}", {"progress": 4, "status": "Completado"})
+        self.assertEqual(st, 200)
+        self.assertEqual(dt_up["progress"], 4)
+
+        # Exportar ZIP portable
+        with urllib.request.urlopen(f"{self.base_url}/api/chronicles/{cid}/export-zip", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("Content-Type"), "application/zip")
+            zip_bytes = resp.read()
+
+        with _zf.ZipFile(_io.BytesIO(zip_bytes), "r") as zf:
+            names = zf.namelist()
+            self.assertIn("chronicle.json", names)
+            img_name = Path(up["url"]).name
+            self.assertIn(f"uploads/{img_name}", names)
+
+        # Re-importar ZIP portable (comprueba colisión/renombrado y remapeo de IDs)
+        req = urllib.request.Request(
+            f"{self.base_url}/api/chronicles/import-zip",
+            data=zip_bytes,
+            method="POST",
+            headers={"Content-Type": "application/zip"},
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            self.assertEqual(resp.status, 201)
+            imp = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(imp["imported_files"], 1)
+
+        st, _, imp_ov = self._req("GET", f"/api/chronicles/{imp['id']}/overview")
+        self.assertEqual(st, 200)
+        imp_pc = imp_ov["characters"][0]
+        self.assertEqual(imp_pc["tags"], "eliseo, protagonista")
+        self.assertEqual(len(imp_pc["traits"]["powers"]), 1)
+        self.assertEqual(len(imp_pc["traits"]["rituals"]), 1)
+        self.assertEqual(len(imp_ov["rumors"]), 2)
+        self.assertEqual(len(imp_ov["downtime_projects"]), 1)
+        self.assertEqual(imp_ov["downtime_projects"][0]["character_id"], imp_pc["id"])
+        # Verificar que el retrato renombrado se sirve correctamente
+        with urllib.request.urlopen(f"{self.base_url}{imp_pc['portrait_url']}", timeout=5) as img_resp:
+            self.assertEqual(img_resp.status, 200)
+            self.assertEqual(img_resp.headers.get("Content-Type"), "image/png")
+
+        # Borrar rumor y proyecto
+        st, _, _ = self._req("DELETE", f"/api/rumors/{r_pub['id']}")
+        self.assertEqual(st, 200)
+        st, _, _ = self._req("DELETE", f"/api/downtime/{dt['id']}")
+        self.assertEqual(st, 200)
 
     def test_character_traits_patch_and_linux_compat(self):
         from backend.server import ReusableThreadingHTTPServer

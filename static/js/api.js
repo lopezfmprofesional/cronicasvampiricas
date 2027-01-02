@@ -34,6 +34,17 @@ export const api = {
   getOverview: (id) => request(`/api/chronicles/${id}/overview`),
   importChronicle: (bundle) => request("/api/chronicles/import", { method: "POST", body: bundle }),
   exportChronicleUrl: (id) => `/api/chronicles/${id}/export`,
+  exportChronicleZipUrl: (id) => `/api/chronicles/${id}/export-zip`,
+  importChronicleZip: async (arrayBuffer) => {
+    const resp = await fetch("/api/chronicles/import-zip", {
+      method: "POST",
+      headers: { "Content-Type": "application/zip" },
+      body: arrayBuffer,
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.error || `Error HTTP ${resp.status}`);
+    return data;
+  },
 
   // Personajes
   createCharacter: (cid, payload) => request(`/api/chronicles/${cid}/characters`, { method: "POST", body: payload }),
@@ -200,4 +211,16 @@ export const api = {
     request(`/api/chronicles/${cid}/hunts`, { method: "POST", body: payload }),
   deleteHuntLog: (id) =>
     request(`/api/hunts/${id}`, { method: "DELETE" }),
+  createRumor: (cid, payload) =>
+    request(`/api/chronicles/${cid}/rumors`, { method: "POST", body: payload }),
+  updateRumor: (id, payload) =>
+    request(`/api/rumors/${id}`, { method: "PUT", body: payload }),
+  deleteRumor: (id) =>
+    request(`/api/rumors/${id}`, { method: "DELETE" }),
+  createDowntime: (cid, payload) =>
+    request(`/api/chronicles/${cid}/downtime`, { method: "POST", body: payload }),
+  updateDowntime: (id, payload) =>
+    request(`/api/downtime/${id}`, { method: "PUT", body: payload }),
+  deleteDowntime: (id) =>
+    request(`/api/downtime/${id}`, { method: "DELETE" }),
 };

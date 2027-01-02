@@ -63,7 +63,10 @@ export function openSessionModal(ctx, existing = null, defaultStoryId = null) {
         <input id="se-igdate" value="${escapeHtml(sess.in_game_date)}" placeholder="Ej: 2 de noviembre de 1242" />
       </div>
       <div class="field form-full">
-        <label for="se-recap">Resumen («En la noche anterior…»)</label>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <label for="se-recap">Resumen («En la noche anterior…»)</label>
+          <button type="button" class="btn btn-xs btn-gold" id="se-auto-recap" data-no-dirty title="Rellena borrador automático con escenas, pistas, tiradas dramáticas y cazas">✨ Generar borrador automático</button>
+        </div>
         <textarea id="se-recap" rows="3">${escapeHtml(sess.recap)}</textarea>
       </div>
       <div class="field">
@@ -94,6 +97,58 @@ export function openSessionModal(ctx, existing = null, defaultStoryId = null) {
       </div>
     </form>`, {
     onMount: (root) => {
+      root.querySelector("#se-auto-recap")?.addEventListener("click", () => {
+        const recapEl = root.querySelector("#se-recap");
+        const highEl = root.querySelector("#se-high");
+        if (recapEl.value.trim() && !confirm("¿Reemplazar el resumen actual con el borrador automático?")) return;
+
+        const ov = ctx.state.overview || {};
+        const sNum = Number(root.querySelector("#se-num").value) || sess.session_number || 1;
+        const linkedScenes = (ov.scenes || []).filter(
+          (sc) => (existing?.id && sc.session_id === existing.id) || sc.session_number === sNum,
+        ).sort((a, b) => (a.scene_order || 1) - (b.scene_order || 1));
+        const sceneIds = new Set(linkedScenes.map((s) => s.id));
+        const doneScenes = linkedScenes.filter((s) => s.status === "Completada" || s.status === "En curso");
+        const revealedKps = (ov.key_points || []).filter(
+          (k) => (k.scene_id && sceneIds.has(k.scene_id)) && k.visibility !== "Oculto" && !k.is_secret,
+        );
+        const dramaticRolls = (ov.rolls || []).filter(
+          (r) => !r.is_secret && ["critical", "messy_critical", "bestial_failure", "botch"].includes(r.result?.outcome),
+        ).slice(0, 6);
+        const recentHunts = (ov.hunt_logs || []).slice(0, 4);
+
+        const recapLines = [];
+        if (doneScenes.length) {
+          recapLines.push("Escenas vividas:");
+          doneScenes.forEach((sc) => {
+            recapLines.push(`- ${sc.title}${sc.location ? ` (${sc.location})` : ""}${sc.resolution ? `: ${sc.resolution}` : sc.summary ? `: ${sc.summary.slice(0, 120)}` : ""}`);
+          });
+        } else if (linkedScenes.length) {
+          recapLines.push(`Escenas previstas: ${linkedScenes.map((s) => s.title).join(", ")}.`);
+        } else {
+          recapLines.push("No se encontraron escenas vinculadas a esta sesión todavía.");
+        }
+
+        const highLines = [];
+        if (revealedKps.length) {
+          highLines.push("Pistas y puntos clave revelados:");
+          revealedKps.forEach((k) => highLines.push(`- ${k.title} (${k.category})`));
+        }
+        if (dramaticRolls.length) {
+          highLines.push("Tiradas memorables:");
+          dramaticRolls.forEach((r) => highLines.push(`- ${r.character_name || "Tirada"}: ${r.label || r.mode} → ${r.result?.outcome_label || ""}`));
+        }
+        if (recentHunts.length) {
+          highLines.push("Cazas registradas:");
+          recentHunts.forEach((h) => highLines.push(`- ${h.character_name || "PJ"} en ${h.domain_name || "la ciudad"} (${h.success ? "éxito" : "fallo"}${h.resonance ? `, ${h.resonance}` : ""})`));
+        }
+        const xpVal = Number(root.querySelector("#se-xp").value) || 0;
+        if (xpVal > 0) highLines.push(`Experiencia otorgada: +${xpVal} PX.`);
+
+        recapEl.value = recapLines.join("\n");
+        if (highLines.length) highEl.value = highLines.join("\n");
+        ctx.showToast("Borrador de acta generado.", "success");
+      });
       root.querySelector("#se-cancel").addEventListener("click", ctx.closeModal);
       root.querySelector("#sess-form").addEventListener("submit", async (e) => {
         e.preventDefault();

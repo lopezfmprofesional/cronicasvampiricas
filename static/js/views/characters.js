@@ -25,6 +25,7 @@ import { openQuickNpcModal, saveCharacterAsTemplate } from "../npc_templates.js"
 import { openCharacterWizardModal } from "./wizard.js";
 import { exportCharactersMarkdown, openImportCharactersMdModal } from "../md_io.js";
 import { downloadTextFile, slugFilename } from "../export_md.js";
+import { renderTagChips } from "../tags.js";
 
 const filters = {
   pc: { search: "", clan: "", status: "" },
@@ -318,6 +319,7 @@ function renderCharCard(ch, edition, hideSecrets) {
       ${ch.motivations ? `<div style="font-size:0.8rem;margin-top:5px"><strong class="text-gold">Motivaciones / Esquemas:</strong> ${escapeHtml(ch.motivations)}</div>` : ""}
       ${ch.ambition_desire ? `<div style="font-size:0.8rem;margin-top:5px"><strong class="text-gold">Ambición / Deseo:</strong> ${escapeHtml(ch.ambition_desire)}</div>` : ""}
       ${ch.notes ? `<div class="muted" style="font-size:0.8rem;margin-top:6px;white-space:pre-line">${escapeHtml(ch.notes)}</div>` : ""}
+      ${renderTagChips(ch.tags)}
 
       ${!hideSecrets && ch.secret_notes ? `
         <div class="secret-box">
@@ -562,6 +564,10 @@ export function openCharacterModal(ctx, existing = null, defaultRole = "pc") {
         <textarea id="f-notes" rows="2">${escapeHtml(ch.notes)}</textarea>
       </div>
       <div class="field form-full">
+        <label for="f-tags">Etiquetas (#tags separadas por comas)</label>
+        <input id="f-tags" value="${escapeHtml(ch.tags || "")}" placeholder="Ej: eliseo, flashback-1969, trama-sheriff" />
+      </div>
+      <div class="field form-full">
         <label for="f-snotes">Notas secretas del Narrador</label>
         <textarea id="f-snotes" rows="3" placeholder="Información oculta a los jugadores...">${escapeHtml(ch.secret_notes)}</textarea>
       </div>
@@ -642,6 +648,7 @@ export function openCharacterModal(ctx, existing = null, defaultRole = "pc") {
             motivations: root.querySelector("#f-motiv").value.trim(),
             notes: root.querySelector("#f-notes").value.trim(),
             secret_notes: root.querySelector("#f-snotes").value.trim(),
+            tags: root.querySelector("#f-tags").value.trim(),
             portrait_url: portraitUrl,
           };
           if (edition === "V5") {

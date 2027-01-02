@@ -23,6 +23,7 @@ import {
   printPlayerDossier,
 } from "../export_md.js";
 import { exportSceneMarkdown, exportScenesMarkdown, openImportScenesMdModal } from "../md_io.js";
+import { renderTagChips } from "../tags.js";
 
 const viewFilter = { storyId: "", sessionId: "", status: "" };
 
@@ -808,6 +809,7 @@ function renderSceneCard(sc, charMap, hideSecrets, reorder = null, linkedKps = [
       </div>
 
       ${tags ? `<div class="badges" style="margin-top:10px">${tags}</div>` : ""}
+      ${renderTagChips(sc.tags)}
       ${kpsHtml}
 
       ${!hideSecrets && sc.secret_notes ? `
@@ -936,6 +938,10 @@ export function openSceneModal(ctx, existing = null, defaultSessionId = null) {
         </label>
       </div>
       <div class="field form-full">
+        <label for="s-tags">Etiquetas (#tags separadas por comas)</label>
+        <input id="s-tags" value="${escapeHtml(sc.tags || "")}" placeholder="Ej: eliseo, combate, pista-principal" />
+      </div>
+      <div class="field form-full">
         <label for="s-snotes">Notas secretas del Narrador</label>
         <textarea id="s-snotes" rows="2">${escapeHtml(sc.secret_notes)}</textarea>
       </div>
@@ -995,6 +1001,7 @@ export function openSceneModal(ctx, existing = null, defaultSessionId = null) {
             resolution: root.querySelector("#s-res").value.trim(),
             character_ids: charIds,
             image_url: imageUrl,
+            tags: root.querySelector("#s-tags").value.trim(),
             is_secret: root.querySelector("#s-secret").checked,
             secret_notes: root.querySelector("#s-snotes").value.trim(),
           };

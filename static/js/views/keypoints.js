@@ -13,6 +13,7 @@ import {
   renderClockSvg,
 } from "../utils.js";
 import { openCharacterSheetModal } from "./sheet.js";
+import { renderTagChips } from "../tags.js";
 
 const kpFilter = { tab: "keypoints", category: "", visibility: "", boonType: "", boonStatus: "", boonSearch: "" };
 
@@ -95,6 +96,7 @@ export function renderKeyPointsView(container, ctx) {
                 <div class="secret-box-title">Nota secreta del Narrador</div>
                 ${escapeHtml(kp.secret_notes)}
               </div>` : ""}
+            ${renderTagChips(kp.tags)}
           </article>`;
       }).join("")
     : `<div class="empty-state" style="grid-column:1/-1"><h3>No hay puntos clave con este filtro</h3><p>Registra pistas, secretos, rupturas de la Mascarada y prestaciones.</p></div>`;
@@ -443,6 +445,10 @@ export function openKeyPointModal(ctx, existing = null) {
         </label>
       </div>
       <div class="field form-full">
+        <label for="kp-tags">Etiquetas (#tags separadas por comas)</label>
+        <input id="kp-tags" value="${escapeHtml(kp.tags || "")}" placeholder="Ej: trama-sheriff, mascarada" />
+      </div>
+      <div class="field form-full">
         <label for="kp-snotes">Notas secretas del Narrador</label>
         <textarea id="kp-snotes" rows="2">${escapeHtml(kp.secret_notes)}</textarea>
       </div>
@@ -469,6 +475,7 @@ export function openKeyPointModal(ctx, existing = null) {
             character_ids: [...root.querySelectorAll('input[name="kp-chars"]:checked')].map((el) => Number(el.value)),
             is_secret: root.querySelector("#kp-secret").checked,
             secret_notes: root.querySelector("#kp-snotes").value.trim(),
+            tags: root.querySelector("#kp-tags").value.trim(),
             boon_type: root.querySelector("#kp-btype").value,
             boon_status: root.querySelector("#kp-bstatus").value,
             boon_debtor: root.querySelector("#kp-debtor").value.trim(),

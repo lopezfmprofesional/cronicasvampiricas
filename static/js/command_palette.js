@@ -6,6 +6,8 @@ import { openCharacterSheetModal } from "./views/sheet.js";
 import { openKeyPointModal } from "./views/keypoints.js";
 import { openHuntingModal } from "./hunting.js";
 import { openBeastCheckModal } from "./beast_checks.js";
+import { openSurvivalModal } from "./survival_guide.js";
+import { collectAllTags, openTagExplorerModal } from "./tags.js";
 import { printPlayerDossier } from "./export_md.js";
 
 let activePaletteEl = null;
@@ -48,6 +50,8 @@ export function openCommandPalette(ctx) {
     { group: "Acciones", icon: "☍", title: "Ir al Mapa de Relaciones", sub: "Linajes, vínculos y corte", keywords: "grafo", run: () => ctx.navigate("relations") },
     { group: "Acciones", icon: "⚄", title: "Abrir cajón de dados", sub: "Tirada rápida", keywords: "roll d10", run: () => ctx.openDiceDrawer() },
     { group: "Acciones", icon: "🩸", title: "Cazar y Resonancia", sub: "Tirada conectada a dominios", keywords: "sangre ansia presa", run: () => openHuntingModal(ctx) },
+    { group: "Acciones", icon: "🩹", title: "Supervivencia, Curación y Diablerie", sub: "Despertar, fuego/sol, vitae (V)", keywords: "vitae curar fuego sol diablerie", run: () => openSurvivalModal(ctx) },
+    { group: "Acciones", icon: "📰", title: "Rumores y Downtime", sub: "Habladurías y proyectos entre sesiones", keywords: "rumores noticias proyectos", run: () => ctx.navigate("rumors_downtime") },
     { group: "Acciones", icon: "🔥", title: "Frenesí / Rötschreck / Remordimiento", sub: "Tirada de la Bestia", keywords: "degeneracion bestia manchas", run: () => openBeastCheckModal(ctx) },
     { group: "Acciones", icon: "⚔", title: "Ir a Combate y Turnos", sub: "Iniciativa y rondas", keywords: "pelea", run: () => ctx.navigate("combat") },
     { group: "Acciones", icon: "📖", title: "Referencia y Disciplinas", sub: "Reglas rápidas y tiradas", keywords: "manual", run: () => ctx.navigate("reference") },
@@ -142,6 +146,17 @@ export function openCommandPalette(ctx) {
       sub: en.category,
       keywords: en.tags || "",
       run: () => ctx.navigate("codex"),
+    });
+  }
+
+  for (const tg of collectAllTags(ov, ctx.state.hideSecrets)) {
+    items.push({
+      group: "Etiquetas",
+      icon: "🏷",
+      title: `#${tg.tag}`,
+      sub: `${tg.count} elemento(s) etiquetado(s)`,
+      keywords: `tag etiqueta ${tg.tag}`,
+      run: () => openTagExplorerModal(ctx, tg.tag),
     });
   }
 

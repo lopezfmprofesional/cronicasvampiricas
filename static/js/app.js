@@ -19,6 +19,9 @@ import {
 import { openGeneratorModal } from "./generators.js";
 import { openHuntingModal } from "./hunting.js";
 import { openBeastCheckModal } from "./beast_checks.js";
+import { openSurvivalModal } from "./survival_guide.js";
+import { openTagExplorerModal } from "./tags.js";
+import { renderRumorsDowntimeView } from "./views/rumors_downtime.js";
 import { openCommandPalette, closeCommandPalette, isCommandPaletteOpen } from "./command_palette.js";
 import { renderLiveSceneView, setLiveSceneId } from "./views/live_scene.js";
 import { openKeyPointModal } from "./views/keypoints.js";
@@ -867,6 +870,9 @@ export function renderActiveView() {
     case "codex":
       renderCodexView(container, ctx);
       break;
+    case "rumors_downtime":
+      renderRumorsDowntimeView(container, ctx);
+      break;
     case "relations":
       renderRelationsView(container, ctx);
       break;
@@ -1274,16 +1280,34 @@ function bindGlobalEvents() {
     showToast("Exportando crónica a JSON…", "success");
   });
 
+  document.getElementById("btn-export-zip")?.addEventListener("click", () => {
+    if (!state.activeChronicleId) return;
+    const link = document.createElement("a");
+    link.href = api.exportChronicleZipUrl(state.activeChronicleId);
+    link.download = `cronica-${state.activeChronicleId}.zip`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    showToast("Descargando paquete portable ZIP…", "success");
+  });
+
   const fileInput = document.getElementById("import-file-input");
   document.getElementById("btn-import-chronicle").addEventListener("click", () => fileInput.click());
   fileInput.addEventListener("change", async () => {
     const file = fileInput.files?.[0];
     if (!file) return;
     try {
-      const text = await file.text();
-      const bundle = JSON.parse(text);
-      const created = await api.importChronicle(bundle);
-      showToast(`Crónica “${created.title}” importada correctamente.`, "success");
+      let created;
+      if (file.name.toLowerCase().endsWith(".zip") || file.type === "application/zip") {
+        const buf = await file.arrayBuffer();
+        created = await api.importChronicleZip(buf);
+        showToast(`Crónica ZIP “${created.title}” importada (${created.imported_files || 0} imagen/es).`, "success");
+      } else {
+        const text = await file.text();
+        const bundle = JSON.parse(text);
+        created = await api.importChronicle(bundle);
+        showToast(`Crónica “${created.title}” importada correctamente.`, "success");
+      }
       await loadChronicles(created.id);
     } catch (err) {
       showToast(`Error al importar: ${err.message}`, "error");
@@ -1308,6 +1332,7 @@ function bindGlobalEvents() {
   document.getElementById("btn-toggle-audio").addEventListener("click", () => toggleAudioBar(ctx));
   document.getElementById("btn-quick-whisper").addEventListener("click", () => openQuickWhisperModal(ctx));
   document.getElementById("btn-open-hunting")?.addEventListener("click", () => openHuntingModal(ctx));
+  document.getElementById("btn-open-survival")?.addEventListener("click", () => openSurvivalModal(ctx));
   document.getElementById("btn-open-beast")?.addEventListener("click", () => openBeastCheckModal(ctx));
   document.getElementById("btn-open-cmd-palette")?.addEventListener("click", () => openCommandPalette(ctx));
   document.getElementById("btn-clear-spotlight")?.addEventListener("click", async () => {
@@ -1491,6 +1516,8 @@ function bindGlobalEvents() {
       openGeneratorModal(ctx);
     } else if (key === "h") {
       openHuntingModal(ctx);
+    } else if (key === "v") {
+      openSurvivalModal(ctx);
     } else if (key === "f") {
       openBeastCheckModal(ctx);
     } else if (key === "n") {
@@ -1505,6 +1532,7 @@ function bindGlobalEvents() {
           <div><kbd>Ctrl</kbd> + <kbd>K</kbd></div><div>Abrir Paleta rápida de comandos</div>
           <div><kbd>D</kbd></div><div>Abrir / cerrar cajón de dados</div>
           <div><kbd>H</kbd></div><div>Abrir Caza y Resonancia</div>
+          <div><kbd>V</kbd></div><div>Abrir Supervivencia, Vitae y Diablerie</div>
           <div><kbd>F</kbd></div><div>Abrir Frenesí / Rötschreck / Remordimiento</div>
           <div><kbd>N</kbd></div><div>Abrir / cerrar Bloc de notas rápido</div>
           <div><kbd>G</kbd></div><div>Abrir Generador de improvisación</div>
@@ -1526,9 +1554,14 @@ function bindGlobalEvents() {
     }
   });
 
-  // Delegación global de trackers y relojes en la vista principal
+  // Delegación global de trackers, relojes y etiquetas (#tags) en la vista principal
   const viewContainer = document.getElementById("view-container");
   viewContainer.addEventListener("click", (ev) => {
+    const tagBtn = ev.target.closest("[data-tag-jump]");
+    if (tagBtn) {
+      openTagExplorerModal(ctx, tagBtn.dataset.tagJump);
+      return;
+    }
     handleTrackerInteraction(ev);
     handleClockClick(ev);
   });

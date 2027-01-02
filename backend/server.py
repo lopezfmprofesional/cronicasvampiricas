@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import mimetypes
 import queue
@@ -11,6 +12,7 @@ import secrets
 import socket
 import threading
 import time
+import zipfile
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -323,6 +325,84 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
         target.write_bytes(raw)
         return {"url": f"/uploads/{fname}"}
 
+    def _handle_import_zip(self) -> dict[str, Any]:
+        max_bytes = 40 * 1024 * 1024
+        length_str = self.headers.get("Content-Length", "0")
+        try:
+            length = int(length_str)
+        except ValueError as exc:
+            raise ValueError("Content-Length inválido.") from exc
+        if length <= 0 or length > max_bytes:
+            raise ValueError("El paquete ZIP está vacío o supera los 40 MB permitidos.")
+        raw_bytes = self.rfile.read(length)
+        ctype = (self.headers.get("Content-Type") or "").lower()
+        if "application/json" in ctype:
+            parsed = json.loads(raw_bytes.decode("utf-8"))
+            b64 = str(parsed.get("zip_base64") or parsed.get("data_url") or "")
+            if "," in b64 and b64.startswith("data:"):
+                b64 = b64.split(",", 1)[1]
+            raw_bytes = base64.b64decode(b64)
+
+        try:
+            zf = zipfile.ZipFile(io.BytesIO(raw_bytes), mode="r")
+        except zipfile.BadZipFile as exc:
+            raise ValueError("El archivo subido no es un paquete ZIP válido.") from exc
+
+        with zf:
+            if "chronicle.json" not in zf.namelist():
+                raise ValueError("El paquete ZIP no contiene 'chronicle.json'.")
+            bundle = json.loads(zf.read("chronicle.json").decode("utf-8"))
+            uploads_root = self._uploads_dir().resolve()
+            uploads_root.mkdir(parents=True, exist_ok=True)
+            url_remap: dict[str, str] = {}
+            imported_files = 0
+            allowed_exts = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+
+            for entry in zf.namelist():
+                if not entry.startswith("uploads/") or entry.endswith("/"):
+                    continue
+                rel = entry[len("uploads/"):]
+                if not rel or "/" in rel or "\\" in rel or ".." in rel:
+                    continue
+                ext = Path(rel).suffix.lower()
+                if ext not in allowed_exts:
+                    continue
+                dest_name = rel
+                dest_path = (uploads_root / dest_name).resolve()
+                if dest_path.exists():
+                    dest_name = f"imp_{secrets.token_hex(4)}_{rel}"
+                    dest_path = (uploads_root / dest_name).resolve()
+                try:
+                    dest_path.relative_to(uploads_root)
+                except ValueError:
+                    continue
+                data = zf.read(entry)
+                if len(data) <= 6 * 1024 * 1024:
+                    dest_path.write_bytes(data)
+                    url_remap[f"/uploads/{rel}"] = f"/uploads/{dest_name}"
+                    imported_files += 1
+
+        if url_remap:
+            def _rw(val: Any) -> Any:
+                return url_remap.get(val, val) if isinstance(val, str) else val
+
+            ch_obj = bundle.get("chronicle") or {}
+            ch_obj["map_image_url"] = _rw(ch_obj.get("map_image_url"))
+            if isinstance(ch_obj.get("spotlight"), dict):
+                ch_obj["spotlight"]["image_url"] = _rw(ch_obj["spotlight"].get("image_url"))
+            for c in bundle.get("characters") or []:
+                c["portrait_url"] = _rw(c.get("portrait_url"))
+            for sc in bundle.get("scenes") or []:
+                sc["image_url"] = _rw(sc.get("image_url"))
+            for dm in bundle.get("domains") or []:
+                dm["map_image_url"] = _rw(dm.get("map_image_url"))
+            for cx in bundle.get("codex_entries") or []:
+                cx["image_url"] = _rw(cx.get("image_url"))
+
+        created = db.import_chronicle(self.db_path, bundle)
+        created["imported_files"] = imported_files
+        return created
+
     # ------------------------------------------------------------------
     # Enrutador HTTP
     # ------------------------------------------------------------------
@@ -483,6 +563,58 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 self.wfile.write(body)
                 return
 
+            m = re.fullmatch(r"/api/chronicles/(\d+)/export-zip", path)
+            if m:
+                cid = int(m.group(1))
+                bundle = db.export_chronicle(self.db_path, cid)
+                if not bundle:
+                    self._send_error_json("Crónica no encontrada.", HTTPStatus.NOT_FOUND)
+                    return
+                upload_names: set[str] = set()
+
+                def _collect_url(val: Any) -> None:
+                    s = str(val or "").strip()
+                    if s.startswith("/uploads/"):
+                        fname = Path(unquote(s[len("/uploads/"):])).name
+                        if fname and ".." not in fname:
+                            upload_names.add(fname)
+
+                ch_obj = bundle.get("chronicle") or {}
+                _collect_url(ch_obj.get("map_image_url"))
+                spot = ch_obj.get("spotlight") or {}
+                if isinstance(spot, dict):
+                    _collect_url(spot.get("image_url"))
+                for c in bundle.get("characters") or []:
+                    _collect_url(c.get("portrait_url"))
+                for sc in bundle.get("scenes") or []:
+                    _collect_url(sc.get("image_url"))
+                for dm in bundle.get("domains") or []:
+                    _collect_url(dm.get("map_image_url"))
+                for cx in bundle.get("codex_entries") or []:
+                    _collect_url(cx.get("image_url"))
+
+                buf = io.BytesIO()
+                uploads_root = self._uploads_dir().resolve()
+                with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+                    zf.writestr("chronicle.json", json.dumps(bundle, ensure_ascii=False, indent=2).encode("utf-8"))
+                    for fname in sorted(upload_names):
+                        fpath = (uploads_root / fname).resolve()
+                        try:
+                            fpath.relative_to(uploads_root)
+                        except ValueError:
+                            continue
+                        if fpath.is_file():
+                            zf.write(fpath, arcname=f"uploads/{fname}")
+
+                zip_bytes = buf.getvalue()
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Disposition", f'attachment; filename="cronica-{cid}.zip"')
+                self.send_header("Content-Length", str(len(zip_bytes)))
+                self.end_headers()
+                self.wfile.write(zip_bytes)
+                return
+
             m = re.fullmatch(r"/api/chronicles/(\d+)/rolls", path)
             if m:
                 qs = parse_qs(parsed.query)
@@ -506,6 +638,11 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
         try:
+            if path == "/api/chronicles/import-zip":
+                created = self._handle_import_zip()
+                self._send_json(created, HTTPStatus.CREATED)
+                return
+
             body = self._read_json_body()
 
             if path == "/api/chronicles":
@@ -618,6 +755,20 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
             m = re.fullmatch(r"/api/chronicles/(\d+)/hunts", path)
             if m:
                 created = db.create_hunt_log(self.db_path, int(m.group(1)), body)
+                self._send_json(created, HTTPStatus.CREATED)
+                return
+
+            m = re.fullmatch(r"/api/chronicles/(\d+)/rumors", path)
+            if m:
+                cid = int(m.group(1))
+                created = db.create_rumor(self.db_path, cid, body)
+                EVENT_HUB.publish(cid, "rumors")
+                self._send_json(created, HTTPStatus.CREATED)
+                return
+
+            m = re.fullmatch(r"/api/chronicles/(\d+)/downtime", path)
+            if m:
+                created = db.create_downtime(self.db_path, int(m.group(1)), body)
                 self._send_json(created, HTTPStatus.CREATED)
                 return
 
@@ -795,6 +946,8 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 (r"/api/characters/(\d+)", db.update_character, "Personaje"),
                 (r"/api/scenes/(\d+)", db.update_scene, "Escena"),
                 (r"/api/scene-links/(\d+)", db.update_scene_link, "Conexión de escena"),
+                (r"/api/rumors/(\d+)", db.update_rumor, "Rumor"),
+                (r"/api/downtime/(\d+)", db.update_downtime, "Proyecto de downtime"),
                 (r"/api/keypoints/(\d+)", db.update_key_point, "Punto clave"),
                 (r"/api/clocks/(\d+)", db.update_clock, "Reloj"),
                 (r"/api/relationships/(\d+)", db.update_relationship, "Relación"),
@@ -993,6 +1146,8 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 (r"/api/scenes/(\d+)", db.delete_scene, "Escena"),
                 (r"/api/scene-links/(\d+)", db.delete_scene_link, "Conexión de escena"),
                 (r"/api/hunts/(\d+)", db.delete_hunt_log, "Registro de caza"),
+                (r"/api/rumors/(\d+)", db.delete_rumor, "Rumor"),
+                (r"/api/downtime/(\d+)", db.delete_downtime, "Proyecto de downtime"),
                 (r"/api/keypoints/(\d+)", db.delete_key_point, "Punto clave"),
                 (r"/api/clocks/(\d+)", db.delete_clock, "Reloj"),
                 (r"/api/relationships/(\d+)", db.delete_relationship, "Relación"),

@@ -18,6 +18,7 @@ import {
   renderCharacterTrackers,
   getCharacterAlerts,
   calculateXpCost,
+  getTraitValue,
 } from "../utils.js";
 import { openCharacterModal } from "./characters.js";
 import { saveCharacterAsTemplate } from "../npc_templates.js";
@@ -28,7 +29,9 @@ import {
   printCharacterSheet,
 } from "../export_md.js";
 import { openBeastCheckModal } from "../beast_checks.js";
+import { openSurvivalModal } from "../survival_guide.js";
 import { openKeyPointModal } from "./keypoints.js";
+import { DISCIPLINES_SUMMARY, RITUALS_SUMMARY } from "../reference_data.js";
 
 function renderDotTrack(category, name, value, max = 5) {
   let pips = "";
@@ -186,6 +189,7 @@ export function openCharacterSheetModal(ctx, characterId) {
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
             <button type="button" class="btn btn-sm" id="sheet-spotlight" title="Proyectar como personaje hablante en /mesa">📺 Proyectar</button>
+            <button type="button" class="btn btn-sm" id="sheet-vitae" title="Despertar, Curación, Fuego/Sol y Diablerie">🩸 Vitae</button>
             <button type="button" class="btn btn-sm" id="sheet-beast" title="Tirar Frenesí, Rötschreck o Remordimiento">🔥 Bestia</button>
             <button type="button" class="btn btn-sm btn-gold" id="sheet-save-tpl" title="Guardar esta ficha como plantilla reutilizable">★ Plantilla</button>
             <button type="button" class="btn btn-sm" id="sheet-export-md" title="Descargar hoja en Markdown">📄 MD</button>
@@ -250,6 +254,7 @@ export function openCharacterSheetModal(ctx, characterId) {
             <span class="muted" style="font-size:0.75rem">Pulsa una disciplina para combinarla con un atributo o habilidad</span>
           </div>
           ${discsHtml}
+          ${renderPowersAndRitualsBlock(traits, edition)}
         </div>
 
         <!-- Especialidades -->
@@ -414,6 +419,67 @@ export function openCharacterSheetModal(ctx, characterId) {
     bindEvents(bodyEl, ch, traits);
   };
 
+  const renderPowersAndRitualsBlock = (traits, ed) => {
+    const discCat = DISCIPLINES_SUMMARY[ed] || DISCIPLINES_SUMMARY.V5 || [];
+    const ritCat = RITUALS_SUMMARY[ed] || RITUALS_SUMMARY.V5 || [];
+    const powerOpts = discCat.flatMap((d) => (d.powers || []).map((p) => ({
+      key: `${d.name}|${p.level}|${p.name}|${p.roll || ""}|${p.attr || ""}|${p.trait || ""}`,
+      label: `${d.name} Nv.${p.level} — ${p.name}`,
+    })));
+    const ritOpts = ritCat.map((r) => ({
+      key: `${r.tradition}|${r.level}|${r.name}|${r.roll || ""}|${r.attr || ""}|${r.trait || ""}`,
+      label: `${r.tradition} Nv.${r.level} — ${r.name}`,
+    }));
+    return `
+      <div style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px">
+        <div style="font-size:0.82rem;font-weight:700;color:var(--gold);margin-bottom:6px">Poderes y Rituales elegidos (${traits.powers.length + traits.rituals.length})</div>
+        ${traits.powers.length || traits.rituals.length ? `
+          <div style="display:flex;flex-direction:column;gap:5px;margin-bottom:8px">
+            ${traits.powers.map((p, i) => `
+              <div class="power-row">
+                <div style="min-width:0;flex:1">
+                  <span class="badge badge-violet">${escapeHtml(p.discipline || "Poder")} Nv.${p.level}</span>
+                  <strong>${escapeHtml(p.name)}</strong>
+                  ${p.roll ? `<span class="muted" style="font-size:0.76rem"> · ${escapeHtml(p.roll)}</span>` : ""}
+                </div>
+                <div class="card-actions">
+                  <button type="button" class="btn btn-xs btn-crimson" data-roll-power="${i}" title="Tirar poder">⚄</button>
+                  <button type="button" class="icon-btn" data-del-power="${i}" style="width:22px;height:22px;font-size:0.7rem" title="Quitar">✕</button>
+                </div>
+              </div>`).join("")}
+            ${traits.rituals.map((r, i) => `
+              <div class="power-row">
+                <div style="min-width:0;flex:1">
+                  <span class="badge badge-gold">${escapeHtml(r.tradition || "Ritual")} Nv.${r.level}</span>
+                  <strong>${escapeHtml(r.name)}</strong>
+                  ${r.roll ? `<span class="muted" style="font-size:0.76rem"> · ${escapeHtml(r.roll)}</span>` : ""}
+                </div>
+                <div class="card-actions">
+                  <button type="button" class="btn btn-xs btn-crimson" data-roll-ritual="${i}" title="Tirar ritual">⚄</button>
+                  <button type="button" class="icon-btn" data-del-ritual="${i}" style="width:22px;height:22px;font-size:0.7rem" title="Quitar">✕</button>
+                </div>
+              </div>`).join("")}
+          </div>` : `<div class="muted" style="font-size:0.78rem;margin-bottom:6px">Añade poderes concretos, sendas taumatúrgicas o rituales para tirarlos en 1 clic.</div>`}
+        <div class="power-add-grid">
+          <select id="pw-preset" data-no-dirty>
+            <option value="">+ Añadir poder de Disciplina…</option>
+            ${powerOpts.map((o) => `<option value="${escapeHtml(o.key)}">${escapeHtml(o.label)}</option>`).join("")}
+          </select>
+          <select id="rt-preset" data-no-dirty>
+            <option value="">+ Añadir ritual / ceremonia…</option>
+            ${ritOpts.map((o) => `<option value="${escapeHtml(o.key)}">${escapeHtml(o.label)}</option>`).join("")}
+          </select>
+          <form id="pw-custom-form" style="display:flex;gap:5px;flex-wrap:wrap">
+            <input id="pw-c-disc" type="text" placeholder="Disciplina / Senda" style="width:130px;background:var(--bg-input);border:1px solid var(--border-strong);color:var(--text);border-radius:6px;padding:4px 7px;font-size:0.78rem" />
+            <input id="pw-c-lvl" type="number" min="1" max="10" value="1" style="width:48px;background:var(--bg-input);border:1px solid var(--border-strong);color:var(--text);border-radius:6px;padding:4px 6px;font-size:0.78rem" />
+            <input id="pw-c-name" type="text" placeholder="Poder / senda personalizada" style="flex:1;min-width:140px;background:var(--bg-input);border:1px solid var(--border-strong);color:var(--text);border-radius:6px;padding:4px 7px;font-size:0.78rem" />
+            <input id="pw-c-roll" type="text" placeholder="Tirada (opcional)" style="width:140px;background:var(--bg-input);border:1px solid var(--border-strong);color:var(--text);border-radius:6px;padding:4px 7px;font-size:0.78rem" />
+            <button type="submit" class="btn btn-xs btn-gold">+ Guardar</button>
+          </form>
+        </div>
+      </div>`;
+  };
+
   const renderHistoryTab = (ch, ctxObj, ed) => {
     const ov = ctxObj.state.overview || {};
     const hideSec = ctxObj.state.hideSecrets;
@@ -532,9 +598,116 @@ export function openCharacterSheetModal(ctx, characterId) {
       }
     });
 
+    // Asistente de Vitae / Supervivencia y Diablerie
+    root.querySelector("#sheet-vitae")?.addEventListener("click", () => {
+      openSurvivalModal(ctx, { characterId: String(ch.id) });
+    });
+
     // Asistente de Bestia (Frenesí / Rötschreck / Remordimiento)
     root.querySelector("#sheet-beast")?.addEventListener("click", () => {
       openBeastCheckModal(ctx, { characterId: String(ch.id) });
+    });
+
+    // Poderes y Rituales concretos en la ficha
+    root.querySelector("#pw-preset")?.addEventListener("change", async (e) => {
+      const val = e.target.value;
+      if (!val) return;
+      const [discipline, lvlStr, name, roll, attr, trait] = val.split("|");
+      const next = [...traits.powers, { discipline, level: Number(lvlStr) || 1, name, roll, attr, trait, notes: "" }];
+      try {
+        const updated = await ctx.api.patchTraits(ch.id, { powers: next });
+        updateLocalChar(updated);
+        renderContent();
+      } catch (err) {
+        ctx.showToast(err.message, "error");
+      }
+    });
+    root.querySelector("#rt-preset")?.addEventListener("change", async (e) => {
+      const val = e.target.value;
+      if (!val) return;
+      const [tradition, lvlStr, name, roll, attr, trait] = val.split("|");
+      const next = [...traits.rituals, { tradition, level: Number(lvlStr) || 1, name, roll, attr, trait, notes: "" }];
+      try {
+        const updated = await ctx.api.patchTraits(ch.id, { rituals: next });
+        updateLocalChar(updated);
+        renderContent();
+      } catch (err) {
+        ctx.showToast(err.message, "error");
+      }
+    });
+    root.querySelector("#pw-custom-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const name = root.querySelector("#pw-c-name").value.trim();
+      if (!name) return;
+      const next = [...traits.powers, {
+        discipline: root.querySelector("#pw-c-disc").value.trim() || "Disciplina",
+        level: Number(root.querySelector("#pw-c-lvl").value) || 1,
+        name,
+        roll: root.querySelector("#pw-c-roll").value.trim(),
+        attr: "",
+        trait: "",
+        notes: "",
+      }];
+      try {
+        const updated = await ctx.api.patchTraits(ch.id, { powers: next });
+        updateLocalChar(updated);
+        ctx.setModalDirty(false);
+        renderContent();
+      } catch (err) {
+        ctx.showToast(err.message, "error");
+      }
+    });
+    root.querySelectorAll("[data-del-power]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const next = traits.powers.filter((_, i) => i !== Number(btn.dataset.delPower));
+        try {
+          const updated = await ctx.api.patchTraits(ch.id, { powers: next });
+          updateLocalChar(updated);
+          renderContent();
+        } catch (err) {
+          ctx.showToast(err.message, "error");
+        }
+      });
+    });
+    root.querySelectorAll("[data-del-ritual]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const next = traits.rituals.filter((_, i) => i !== Number(btn.dataset.delRitual));
+        try {
+          const updated = await ctx.api.patchTraits(ch.id, { rituals: next });
+          updateLocalChar(updated);
+          renderContent();
+        } catch (err) {
+          ctx.showToast(err.message, "error");
+        }
+      });
+    });
+    root.querySelectorAll("[data-roll-power]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const p = traits.powers[Number(btn.dataset.rollPower)];
+        if (!p) return;
+        const pool = (p.attr ? getTraitValue(ch, p.attr, edition) : 0) + (p.trait ? getTraitValue(ch, p.trait, edition) : 0);
+        ctx.openDiceDrawer({
+          characterId: String(ch.id),
+          pool: pool > 0 ? pool : (ch.quick_pool || 5),
+          hunger: edition === "V5" ? (ch.hunger ?? 0) : 0,
+          difficulty: edition === "V5" ? 3 : 6,
+          label: `${p.discipline}: ${p.name}`,
+        });
+      });
+    });
+    root.querySelectorAll("[data-roll-ritual]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const r = traits.rituals[Number(btn.dataset.rollRitual)];
+        if (!r) return;
+        const pool = (r.attr ? getTraitValue(ch, r.attr, edition) : 0) + (r.trait ? getTraitValue(ch, r.trait, edition) : 0);
+        ctx.openDiceDrawer({
+          characterId: String(ch.id),
+          pool: pool > 0 ? pool : (ch.quick_pool || 5),
+          hunger: edition === "V5" ? (ch.hunger ?? 0) : 0,
+          difficulty: edition === "V5" ? Math.min(6, r.level + 1) : Math.min(9, r.level + 3),
+          label: `Ritual: ${r.name}`,
+        });
+      });
     });
 
     // Enlaces del historial

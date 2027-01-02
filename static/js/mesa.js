@@ -631,6 +631,22 @@ function renderTable(data) {
         </div>` : ""}
     </section>` : "";
 
+  const pubRumors = Array.isArray(data.rumors) ? data.rumors : [];
+  const rumorsHtml = pubRumors.length ? `
+    <section class="card mesa-span-2">
+      <h2 style="margin-bottom:8px">📰 Rumores y Noticias de la Ciudad</h2>
+      <div class="grid-2" style="gap:10px">
+        ${pubRumors.map((r) => `
+          <div class="mesa-kp-item">
+            <div class="badges" style="margin-bottom:3px">
+              ${r.source_label ? `<span class="badge badge-gold">${escapeHtml(r.source_label)}</span>` : ""}
+            </div>
+            <strong>${escapeHtml(r.title)}</strong>
+            ${r.content ? `<div class="soft" style="font-size:0.82rem;white-space:pre-line">${escapeHtml(r.content)}</div>` : ""}
+          </div>`).join("")}
+      </div>
+    </section>` : "";
+
   const root = document.getElementById("mesa-root");
   const myTrackersHtml = myChar ? renderMyTrackersCard(myChar, ed) : "";
   const mySheetHtml = myChar ? renderMySheetCard(myChar, ed) : "";
@@ -642,6 +658,7 @@ function renderTable(data) {
     ${mySheetHtml}
     ${whispersHtml}
     ${handoutsHtml}
+    ${rumorsHtml}
     ${factionsHtml}
     ${cotHtml}
 
@@ -860,6 +877,28 @@ async function init() {
     liveBtn.classList.toggle("btn-gold", !liveEnabled);
     if (liveEnabled) { refresh(); connectStream(); }
     else { if (evtSource) { evtSource.close(); evtSource = null; } if (fallbackTimer) { clearInterval(fallbackTimer); fallbackTimer = null; } }
+  });
+
+  const tvBtn = document.getElementById("mesa-toggle-tv");
+  const setTvMode = (on) => {
+    document.body.classList.toggle("mesa-tv-mode", on);
+    if (tvBtn) tvBtn.textContent = on ? "✕ Salir TV" : "🖥 Modo TV";
+    let exitBtn = document.getElementById("mesa-tv-exit-fab");
+    if (on && !exitBtn) {
+      exitBtn = document.createElement("button");
+      exitBtn.id = "mesa-tv-exit-fab";
+      exitBtn.type = "button";
+      exitBtn.className = "btn btn-sm tv-exit-btn";
+      exitBtn.textContent = "✕ Salir Modo TV (Esc)";
+      exitBtn.addEventListener("click", () => setTvMode(false));
+      document.body.appendChild(exitBtn);
+    } else if (!on && exitBtn) {
+      exitBtn.remove();
+    }
+  };
+  tvBtn?.addEventListener("click", () => setTvMode(!document.body.classList.contains("mesa-tv-mode")));
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && document.body.classList.contains("mesa-tv-mode")) setTvMode(false);
   });
 
   await refresh();

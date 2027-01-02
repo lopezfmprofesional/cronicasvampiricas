@@ -3168,3 +3168,116 @@ kbd {
   .live-scene-grid { grid-template-columns: 1fr; }
   .masquerade-meter { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+/* --------------------------------------------------------------------------
+   Etiquetas (#tags), Poderes/Rituales, Downtime, Árbol Gen. y Modo TV (/mesa)
+   -------------------------------------------------------------------------- */
+.tag-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+.tag-chip {
+  border: 1px solid var(--border-gold);
+  background: rgba(200, 160, 85, 0.1);
+  color: var(--gold);
+  border-radius: 99px;
+  font-size: 0.72rem;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+.tag-chip:hover,
+.tag-chip.active {
+  background: rgba(200, 160, 85, 0.28);
+  color: var(--text);
+}
+
+.power-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-soft);
+  font-size: 0.82rem;
+}
+.power-add-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.power-add-grid > select {
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 0.79rem;
+}
+.power-add-grid > form { grid-column: 1 / -1; }
+
+.downtime-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.downtime-pips {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  flex: 1;
+}
+.dt-pip {
+  width: 22px;
+  height: 12px;
+  border-radius: 4px;
+  border: 1px solid var(--border-gold);
+  background: var(--bg-input);
+  cursor: pointer;
+}
+.dt-pip.filled {
+  background: var(--gold);
+}
+
+.genealogy-svg {
+  display: block;
+  margin: 0 auto;
+}
+
+body.mesa-tv-mode .mesa-header {
+  display: none;
+}
+body.mesa-tv-mode .mesa-grid {
+  max-width: 1400px;
+  padding-top: 22px;
+}
+body.mesa-tv-mode .mesa-my-sheet,
+body.mesa-tv-mode #mesa-roll-form {
+  display: none;
+}
+body.mesa-tv-mode .mesa-spotlight {
+  padding: 26px;
+}
+body.mesa-tv-mode .mesa-spotlight-body h2 {
+  font-size: 2.15rem;
+}
+body.mesa-tv-mode .mesa-spotlight-img {
+  max-width: 480px;
+  max-height: 320px;
+}
+.tv-exit-btn {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  z-index: 900;
+  opacity: 0.45;
+  background: rgba(15, 13, 20, 0.85);
+}
+.tv-exit-btn:hover { opacity: 1; }
+
+@media (max-width: 720px) {
+  .power-add-grid { grid-template-columns: 1fr; }
+}

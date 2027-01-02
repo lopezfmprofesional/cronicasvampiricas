@@ -152,6 +152,7 @@ CREATE TABLE IF NOT EXISTS characters (
     motivations TEXT NOT NULL DEFAULT '',
     notes TEXT NOT NULL DEFAULT '',
     secret_notes TEXT NOT NULL DEFAULT '',
+    tags TEXT NOT NULL DEFAULT '',
     graph_x REAL NOT NULL DEFAULT 0,
     graph_y REAL NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
@@ -178,6 +179,7 @@ CREATE TABLE IF NOT EXISTS scenes (
     secret_notes TEXT NOT NULL DEFAULT '',
     character_ids_json TEXT NOT NULL DEFAULT '[]',
     image_url TEXT NOT NULL DEFAULT '',
+    tags TEXT NOT NULL DEFAULT '',
     graph_x REAL NOT NULL DEFAULT 0,
     graph_y REAL NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
@@ -220,6 +222,7 @@ CREATE TABLE IF NOT EXISTS key_points (
     boon_debtor TEXT NOT NULL DEFAULT '',
     boon_creditor TEXT NOT NULL DEFAULT '',
     boon_status TEXT NOT NULL DEFAULT 'Pendiente',
+    tags TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE,
@@ -443,6 +446,44 @@ CREATE TABLE IF NOT EXISTS hunt_logs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_hunt_logs_chronicle ON hunt_logs(chronicle_id);
+
+CREATE TABLE IF NOT EXISTS rumors (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chronicle_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL DEFAULT '',
+    source_label TEXT NOT NULL DEFAULT '',
+    truth_level TEXT NOT NULL DEFAULT 'Medio cierto',
+    show_on_mesa INTEGER NOT NULL DEFAULT 0,
+    is_secret INTEGER NOT NULL DEFAULT 0,
+    tags TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS downtime_projects (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chronicle_id INTEGER NOT NULL,
+    character_id INTEGER,
+    character_name TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'Investigación',
+    period_label TEXT NOT NULL DEFAULT '',
+    goal TEXT NOT NULL DEFAULT '',
+    progress INTEGER NOT NULL DEFAULT 0,
+    target_steps INTEGER NOT NULL DEFAULT 3,
+    status TEXT NOT NULL DEFAULT 'En curso',
+    outcome TEXT NOT NULL DEFAULT '',
+    is_secret INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE,
+    FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_rumors_chronicle ON rumors(chronicle_id);
+CREATE INDEX IF NOT EXISTS idx_downtime_chronicle ON downtime_projects(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_codex_chronicle ON codex_entries(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_whispers_chronicle ON whispers(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_blood_bonds_chronicle ON blood_bonds(chronicle_id);
@@ -486,6 +527,19 @@ def serialize_chronicle(row: sqlite3.Row) -> dict[str, Any]:
 def serialize_hunt_log(row: sqlite3.Row) -> dict[str, Any]:
     data = dict(row)
     data["success"] = bool(data.get("success", 1))
+    return data
+
+
+def serialize_rumor(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    data["show_on_mesa"] = bool(data.get("show_on_mesa", 0))
+    data["is_secret"] = bool(data.get("is_secret", 0))
+    return data
+
+
+def serialize_downtime(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    data["is_secret"] = bool(data.get("is_secret", 0))
     return data
 
 
@@ -793,11 +847,15 @@ def _migrate_db(conn: sqlite3.Connection) -> None:
     char_cols = _table_columns(conn, "characters")
     if char_cols and "portrait_url" not in char_cols:
         conn.execute("ALTER TABLE characters ADD COLUMN portrait_url TEXT NOT NULL DEFAULT ''")
+    if char_cols and "tags" not in char_cols:
+        conn.execute("ALTER TABLE characters ADD COLUMN tags TEXT NOT NULL DEFAULT ''")
 
     # Columna adicional idempotente en key_points
     kp_cols = _table_columns(conn, "key_points")
     if kp_cols and "boon_status" not in kp_cols:
         conn.execute("ALTER TABLE key_points ADD COLUMN boon_status TEXT NOT NULL DEFAULT 'Pendiente'")
+    if kp_cols and "tags" not in kp_cols:
+        conn.execute("ALTER TABLE key_points ADD COLUMN tags TEXT NOT NULL DEFAULT ''")
 
     # Jerarquía Crónica -> Partida (stories) -> Sesión (sessions) -> Escenas (scenes)
     tables = {
@@ -847,6 +905,8 @@ def _migrate_db(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE scenes ADD COLUMN graph_y REAL NOT NULL DEFAULT 0")
     if scene_cols and "image_url" not in scene_cols:
         conn.execute("ALTER TABLE scenes ADD COLUMN image_url TEXT NOT NULL DEFAULT ''")
+    if scene_cols and "tags" not in scene_cols:
+        conn.execute("ALTER TABLE scenes ADD COLUMN tags TEXT NOT NULL DEFAULT ''")
     if scene_cols:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_scenes_session ON scenes(session_id)")
         if "sessions" in tables:
@@ -1988,6 +2048,20 @@ def get_overview(db_path: Path | str, chronicle_id: int) -> dict[str, Any] | Non
                 (chronicle_id,),
             ).fetchall()
         ]
+        rumors = [
+            serialize_rumor(r)
+            for r in conn.execute(
+                "SELECT * FROM rumors WHERE chronicle_id = ? ORDER BY show_on_mesa DESC, id DESC",
+                (chronicle_id,),
+            ).fetchall()
+        ]
+        downtime_projects = [
+            serialize_downtime(r)
+            for r in conn.execute(
+                "SELECT * FROM downtime_projects WHERE chronicle_id = ? ORDER BY id DESC",
+                (chronicle_id,),
+            ).fetchall()
+        ]
         return {
             "chronicle": serialize_chronicle(ch),
             "characters": characters,
@@ -2006,6 +2080,8 @@ def get_overview(db_path: Path | str, chronicle_id: int) -> dict[str, Any] | Non
             "whispers": whispers,
             "blood_bonds": blood_bonds,
             "hunt_logs": hunt_logs,
+            "rumors": rumors,
+            "downtime_projects": downtime_projects,
         }
 
 
@@ -2107,6 +2183,13 @@ def get_public_table_view(
             public_factions.append(clean_fac)
     public_chronicle["factions"] = public_factions
 
+    visible_rumors = []
+    for rm in overview.get("rumors", []):
+        if rm.get("show_on_mesa") and not rm.get("is_secret"):
+            clean_rm = _strip_secret(rm)
+            clean_rm.pop("truth_level", None)
+            visible_rumors.append(clean_rm)
+
     return {
         "server_now": _now_iso(),
         "chronicle": public_chronicle,
@@ -2121,6 +2204,7 @@ def get_public_table_view(
         "map_pins": visible_pins,
         "handouts": handouts,
         "blood_bonds": visible_bonds,
+        "rumors": visible_rumors,
         "whispers": player_whispers,
         "combat": {
             "active": len(visible_combat) > 0,
@@ -2169,9 +2253,9 @@ def create_character(db_path: Path | str, chronicle_id: int, payload: dict[str, 
                 blood_potency, blood_pool, blood_pool_max, humanity, stains,
                 disciplines_json, traits_json, ambition_desire, touchstones,
                 quick_pool, general_difficulty, motivations, notes, secret_notes,
-                portrait_url, graph_x, graph_y, created_at, updated_at
+                portrait_url, tags, graph_x, graph_y, created_at, updated_at
             ) VALUES (
-                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
             )
             """,
             (
@@ -2213,6 +2297,7 @@ def create_character(db_path: Path | str, chronicle_id: int, payload: dict[str, 
                 str(payload.get("notes", "")).strip(),
                 str(payload.get("secret_notes", "")).strip(),
                 str(payload.get("portrait_url", "")).strip(),
+                str(payload.get("tags", "")).strip(),
                 _to_float(payload.get("graph_x"), gx),
                 _to_float(payload.get("graph_y"), gy),
                 now,
@@ -2248,7 +2333,7 @@ def update_character(db_path: Path | str, character_id: int, payload: dict[str, 
                 hunger = ?, blood_potency = ?, blood_pool = ?, blood_pool_max = ?,
                 humanity = ?, stains = ?, disciplines_json = ?, traits_json = ?,
                 ambition_desire = ?, touchstones = ?, quick_pool = ?, general_difficulty = ?,
-                motivations = ?, notes = ?, secret_notes = ?, portrait_url = ?,
+                motivations = ?, notes = ?, secret_notes = ?, portrait_url = ?, tags = ?,
                 graph_x = ?, graph_y = ?, updated_at = ?
             WHERE id = ?
             """,
@@ -2290,6 +2375,7 @@ def update_character(db_path: Path | str, character_id: int, payload: dict[str, 
                 str(payload.get("notes", existing["notes"])).strip(),
                 str(payload.get("secret_notes", existing["secret_notes"])).strip(),
                 str(payload.get("portrait_url", existing["portrait_url"])).strip(),
+                str(payload.get("tags", existing["tags"])).strip() if "tags" in payload else existing["tags"],
                 _to_float(payload.get("graph_x"), existing["graph_x"]),
                 _to_float(payload.get("graph_y"), existing["graph_y"]),
                 now,
@@ -2484,6 +2570,7 @@ def patch_character_traits(
     allowed_keys = {
         "attributes", "skills", "specialties", "virtues", "merits_flaws", "advantages",
         "road_name", "court_title", "gear", "retainers", "xp_total", "xp_spent", "xp_log",
+        "powers", "rituals",
     }
     if "traits" in payload and isinstance(payload["traits"], dict):
         incoming = payload["traits"]
@@ -2619,6 +2706,36 @@ def patch_character_traits(
                 if isinstance(it, dict) and str(it.get("description", "")).strip()
             ]
 
+        if "powers" in incoming and isinstance(incoming["powers"], list):
+            current["powers"] = [
+                {
+                    "discipline": str(it.get("discipline", "")).strip(),
+                    "level": max(1, min(10, _to_int(it.get("level"), 1))),
+                    "name": str(it.get("name", "")).strip(),
+                    "roll": str(it.get("roll", "")).strip(),
+                    "attr": str(it.get("attr", "")).strip(),
+                    "trait": str(it.get("trait", "")).strip(),
+                    "notes": str(it.get("notes", "")).strip(),
+                }
+                for it in incoming["powers"]
+                if isinstance(it, dict) and str(it.get("name", "")).strip()
+            ]
+
+        if "rituals" in incoming and isinstance(incoming["rituals"], list):
+            current["rituals"] = [
+                {
+                    "tradition": str(it.get("tradition", "")).strip(),
+                    "level": max(1, min(10, _to_int(it.get("level"), 1))),
+                    "name": str(it.get("name", "")).strip(),
+                    "roll": str(it.get("roll", "")).strip(),
+                    "attr": str(it.get("attr", "")).strip(),
+                    "trait": str(it.get("trait", "")).strip(),
+                    "notes": str(it.get("notes", "")).strip(),
+                }
+                for it in incoming["rituals"]
+                if isinstance(it, dict) and str(it.get("name", "")).strip()
+            ]
+
         conn.execute(
             "UPDATE characters SET traits_json = ?, updated_at = ? WHERE id = ?",
             (json.dumps(current, ensure_ascii=False), _now_iso(), character_id),
@@ -2687,8 +2804,8 @@ def create_scene(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]
             INSERT INTO scenes (
                 chronicle_id, session_id, session_number, scene_order, title, location, scene_type,
                 status, mood_sensory, objectives, complications, summary, resolution,
-                is_secret, secret_notes, character_ids_json, image_url, graph_x, graph_y, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                is_secret, secret_notes, character_ids_json, image_url, tags, graph_x, graph_y, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 chronicle_id,
@@ -2708,6 +2825,7 @@ def create_scene(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]
                 str(payload.get("secret_notes", "")).strip(),
                 _dump_json(payload.get("character_ids"), []),
                 str(payload.get("image_url", "")).strip(),
+                str(payload.get("tags", "")).strip(),
                 gx,
                 gy,
                 now,
@@ -2772,7 +2890,7 @@ def update_scene(db_path: Path | str, scene_id: int, payload: dict[str, Any]) ->
             SET session_id = ?, session_number = ?, scene_order = ?, title = ?, location = ?,
                 scene_type = ?, status = ?, mood_sensory = ?, objectives = ?,
                 complications = ?, summary = ?, resolution = ?, is_secret = ?,
-                secret_notes = ?, character_ids_json = ?, image_url = ?, updated_at = ?
+                secret_notes = ?, character_ids_json = ?, image_url = ?, tags = ?, updated_at = ?
             WHERE id = ?
             """,
             (
@@ -2792,6 +2910,7 @@ def update_scene(db_path: Path | str, scene_id: int, payload: dict[str, Any]) ->
                 str(payload.get("secret_notes", existing["secret_notes"])).strip(),
                 _dump_json(payload["character_ids"], []) if "character_ids" in payload else existing["character_ids_json"],
                 str(payload.get("image_url", existing["image_url"])).strip() if "image_url" in payload else existing["image_url"],
+                str(payload.get("tags", existing["tags"])).strip() if "tags" in payload else existing["tags"],
                 now,
                 scene_id,
             ),
@@ -2832,8 +2951,8 @@ def create_key_point(db_path: Path | str, chronicle_id: int, payload: dict[str, 
             INSERT INTO key_points (
                 chronicle_id, scene_id, category, title, description, visibility,
                 importance, is_secret, secret_notes, character_ids_json,
-                boon_type, boon_debtor, boon_creditor, boon_status, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                boon_type, boon_debtor, boon_creditor, boon_status, tags, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 chronicle_id,
@@ -2850,6 +2969,7 @@ def create_key_point(db_path: Path | str, chronicle_id: int, payload: dict[str, 
                 str(payload.get("boon_debtor", "")).strip(),
                 str(payload.get("boon_creditor", "")).strip(),
                 str(payload.get("boon_status", "Pendiente")).strip() or "Pendiente",
+                str(payload.get("tags", "")).strip(),
                 now,
                 now,
             ),
@@ -2879,7 +2999,7 @@ def update_key_point(db_path: Path | str, key_point_id: int, payload: dict[str, 
             SET scene_id = ?, category = ?, title = ?, description = ?,
                 visibility = ?, importance = ?, is_secret = ?, secret_notes = ?,
                 character_ids_json = ?, boon_type = ?, boon_debtor = ?, boon_creditor = ?,
-                boon_status = ?, updated_at = ?
+                boon_status = ?, tags = ?, updated_at = ?
             WHERE id = ?
             """,
             (
@@ -2896,6 +3016,7 @@ def update_key_point(db_path: Path | str, key_point_id: int, payload: dict[str, 
                 str(payload.get("boon_debtor", existing["boon_debtor"])).strip(),
                 str(payload.get("boon_creditor", existing["boon_creditor"])).strip(),
                 str(payload.get("boon_status", existing["boon_status"])).strip() or "Pendiente",
+                str(payload.get("tags", existing["tags"])).strip() if "tags" in payload else existing["tags"],
                 now,
                 key_point_id,
             ),
@@ -3383,9 +3504,9 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
                     blood_potency, blood_pool, blood_pool_max, humanity, stains,
                     disciplines_json, traits_json, ambition_desire, touchstones,
                     quick_pool, general_difficulty, motivations, notes, secret_notes,
-                    portrait_url, graph_x, graph_y, created_at, updated_at
+                    portrait_url, tags, graph_x, graph_y, created_at, updated_at
                 ) VALUES (
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                 )
                 """,
                 (
@@ -3427,6 +3548,7 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
                     str(ch.get("notes", "")),
                     str(ch.get("secret_notes", "")),
                     str(ch.get("portrait_url", "")),
+                    str(ch.get("tags", "")),
                     _to_float(ch.get("graph_x"), 0.0),
                     _to_float(ch.get("graph_y"), 0.0),
                     now,
@@ -3517,8 +3639,8 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
                 INSERT INTO scenes (
                     chronicle_id, session_id, session_number, scene_order, title, location, scene_type,
                     status, mood_sensory, objectives, complications, summary, resolution,
-                    is_secret, secret_notes, character_ids_json, image_url, graph_x, graph_y, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    is_secret, secret_notes, character_ids_json, image_url, tags, graph_x, graph_y, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     new_cid,
@@ -3538,6 +3660,7 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
                     str(sc.get("secret_notes", "")),
                     json.dumps(mapped_cids, ensure_ascii=False),
                     str(sc.get("image_url", "")).strip(),
+                    str(sc.get("tags", "")).strip(),
                     _to_float(sc.get("graph_x"), 0.0),
                     _to_float(sc.get("graph_y"), 0.0),
                     now,
@@ -3585,8 +3708,8 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
                 INSERT INTO key_points (
                     chronicle_id, scene_id, category, title, description, visibility,
                     importance, is_secret, secret_notes, character_ids_json,
-                    boon_type, boon_debtor, boon_creditor, boon_status, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    boon_type, boon_debtor, boon_creditor, boon_status, tags, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     new_cid,
@@ -3603,6 +3726,7 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
                     str(kp.get("boon_debtor", "")),
                     str(kp.get("boon_creditor", "")),
                     str(kp.get("boon_status", "Pendiente")) or "Pendiente",
+                    str(kp.get("tags", "")),
                     now,
                     now,
                 ),
@@ -3744,6 +3868,64 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
                     str(hl.get("complication", "")),
                     str(hl.get("night_label", "")),
                     str(hl.get("created_at", now)),
+                ),
+            )
+
+        for rm in bundle.get("rumors", []):
+            title_rm = str(rm.get("title", "")).strip()
+            if not title_rm:
+                continue
+            conn.execute(
+                """
+                INSERT INTO rumors (
+                    chronicle_id, title, content, source_label, truth_level,
+                    show_on_mesa, is_secret, tags, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    new_cid,
+                    title_rm,
+                    str(rm.get("content", "")),
+                    str(rm.get("source_label", "")),
+                    str(rm.get("truth_level", "Medio cierto")),
+                    _to_bool(rm.get("show_on_mesa", False)),
+                    _to_bool(rm.get("is_secret", False)),
+                    str(rm.get("tags", "")),
+                    now,
+                    now,
+                ),
+            )
+
+        for dt in bundle.get("downtime_projects", []):
+            title_dt = str(dt.get("title", "")).strip()
+            if not title_dt:
+                continue
+            old_cid = dt.get("character_id")
+            target_s = max(1, min(12, _to_int(dt.get("target_steps"), 3)))
+            prog_s = max(0, min(target_s, _to_int(dt.get("progress"), 0)))
+            conn.execute(
+                """
+                INSERT INTO downtime_projects (
+                    chronicle_id, character_id, character_name, title, category,
+                    period_label, goal, progress, target_steps, status, outcome,
+                    is_secret, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    new_cid,
+                    char_map.get(int(old_cid)) if old_cid is not None else None,
+                    str(dt.get("character_name", "")),
+                    title_dt,
+                    str(dt.get("category", "Investigación")),
+                    str(dt.get("period_label", "")),
+                    str(dt.get("goal", "")),
+                    prog_s,
+                    target_s,
+                    str(dt.get("status", "En curso")),
+                    str(dt.get("outcome", "")),
+                    _to_bool(dt.get("is_secret", False)),
+                    now,
+                    now,
                 ),
             )
 
@@ -4684,6 +4866,211 @@ def delete_hunt_log(db_path: Path | str, log_id: int) -> bool:
         if not row:
             return False
         conn.execute("DELETE FROM hunt_logs WHERE id = ?", (log_id,))
+        _touch_chronicle(conn, row["chronicle_id"])
+        conn.commit()
+        return True
+
+
+# ---------------------------------------------------------------------------
+# Rumores de la Corte / Ciudad
+# ---------------------------------------------------------------------------
+
+
+def create_rumor(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    title = str(payload.get("title", "")).strip()
+    if not title:
+        raise ValueError("El titular del rumor es obligatorio.")
+    now = _now_iso()
+    with get_connection(db_path) as conn:
+        if not conn.execute("SELECT 1 FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone():
+            raise LookupError("Crónica no encontrada.")
+        cur = conn.execute(
+            """
+            INSERT INTO rumors (
+                chronicle_id, title, content, source_label, truth_level,
+                show_on_mesa, is_secret, tags, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                chronicle_id,
+                title,
+                str(payload.get("content", "")).strip(),
+                str(payload.get("source_label", "")).strip(),
+                str(payload.get("truth_level", "Medio cierto")).strip() or "Medio cierto",
+                _to_bool(payload.get("show_on_mesa", False)),
+                _to_bool(payload.get("is_secret", False)),
+                str(payload.get("tags", "")).strip(),
+                now,
+                now,
+            ),
+        )
+        _touch_chronicle(conn, chronicle_id)
+        row = conn.execute("SELECT * FROM rumors WHERE id = ?", (cur.lastrowid,)).fetchone()
+        conn.commit()
+        return serialize_rumor(row)
+
+
+def update_rumor(db_path: Path | str, rumor_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT * FROM rumors WHERE id = ?", (rumor_id,)).fetchone()
+        if not existing:
+            return None
+        title = str(payload.get("title", existing["title"])).strip()
+        if not title:
+            raise ValueError("El titular del rumor es obligatorio.")
+        now = _now_iso()
+        conn.execute(
+            """
+            UPDATE rumors
+            SET title = ?, content = ?, source_label = ?, truth_level = ?,
+                show_on_mesa = ?, is_secret = ?, tags = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                title,
+                str(payload.get("content", existing["content"])).strip(),
+                str(payload.get("source_label", existing["source_label"])).strip(),
+                str(payload.get("truth_level", existing["truth_level"])).strip() or "Medio cierto",
+                _to_bool(payload["show_on_mesa"]) if "show_on_mesa" in payload else existing["show_on_mesa"],
+                _to_bool(payload["is_secret"]) if "is_secret" in payload else existing["is_secret"],
+                str(payload.get("tags", existing["tags"])).strip() if "tags" in payload else existing["tags"],
+                now,
+                rumor_id,
+            ),
+        )
+        _touch_chronicle(conn, existing["chronicle_id"])
+        row = conn.execute("SELECT * FROM rumors WHERE id = ?", (rumor_id,)).fetchone()
+        conn.commit()
+        return serialize_rumor(row)
+
+
+def delete_rumor(db_path: Path | str, rumor_id: int) -> bool:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT chronicle_id FROM rumors WHERE id = ?", (rumor_id,)).fetchone()
+        if not row:
+            return False
+        conn.execute("DELETE FROM rumors WHERE id = ?", (rumor_id,))
+        _touch_chronicle(conn, row["chronicle_id"])
+        conn.commit()
+        return True
+
+
+# ---------------------------------------------------------------------------
+# Proyectos de Downtime (entre sesiones)
+# ---------------------------------------------------------------------------
+
+
+def create_downtime(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    title = str(payload.get("title", "")).strip()
+    if not title:
+        raise ValueError("El título del proyecto es obligatorio.")
+    now = _now_iso()
+    with get_connection(db_path) as conn:
+        if not conn.execute("SELECT 1 FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone():
+            raise LookupError("Crónica no encontrada.")
+        char_id = _to_int(payload.get("character_id"), 0) or None
+        char_name = str(payload.get("character_name", "")).strip()
+        if char_id and not char_name:
+            crow = conn.execute(
+                "SELECT name FROM characters WHERE id = ? AND chronicle_id = ?",
+                (char_id, chronicle_id),
+            ).fetchone()
+            if crow:
+                char_name = str(crow["name"])
+            else:
+                char_id = None
+        target_steps = max(1, min(12, _to_int(payload.get("target_steps"), 3)))
+        progress = max(0, min(target_steps, _to_int(payload.get("progress"), 0)))
+        cur = conn.execute(
+            """
+            INSERT INTO downtime_projects (
+                chronicle_id, character_id, character_name, title, category,
+                period_label, goal, progress, target_steps, status, outcome,
+                is_secret, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                chronicle_id,
+                char_id,
+                char_name,
+                title,
+                str(payload.get("category", "Investigación")).strip() or "Investigación",
+                str(payload.get("period_label", "")).strip(),
+                str(payload.get("goal", "")).strip(),
+                progress,
+                target_steps,
+                str(payload.get("status", "En curso")).strip() or "En curso",
+                str(payload.get("outcome", "")).strip(),
+                _to_bool(payload.get("is_secret", False)),
+                now,
+                now,
+            ),
+        )
+        _touch_chronicle(conn, chronicle_id)
+        row = conn.execute("SELECT * FROM downtime_projects WHERE id = ?", (cur.lastrowid,)).fetchone()
+        conn.commit()
+        return serialize_downtime(row)
+
+
+def update_downtime(db_path: Path | str, project_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT * FROM downtime_projects WHERE id = ?", (project_id,)).fetchone()
+        if not existing:
+            return None
+        title = str(payload.get("title", existing["title"])).strip()
+        if not title:
+            raise ValueError("El título del proyecto es obligatorio.")
+        cid = existing["chronicle_id"]
+        if "character_id" in payload:
+            char_id = _to_int(payload.get("character_id"), 0) or None
+            char_name = str(payload.get("character_name", "")).strip()
+            if char_id and not char_name:
+                crow = conn.execute("SELECT name FROM characters WHERE id = ? AND chronicle_id = ?", (char_id, cid)).fetchone()
+                char_name = str(crow["name"]) if crow else ""
+                if not crow:
+                    char_id = None
+        else:
+            char_id = existing["character_id"]
+            char_name = str(payload.get("character_name", existing["character_name"])).strip()
+        target_steps = max(1, min(12, _to_int(payload.get("target_steps"), existing["target_steps"])))
+        progress = max(0, min(target_steps, _to_int(payload.get("progress"), existing["progress"])))
+        now = _now_iso()
+        conn.execute(
+            """
+            UPDATE downtime_projects
+            SET character_id = ?, character_name = ?, title = ?, category = ?,
+                period_label = ?, goal = ?, progress = ?, target_steps = ?,
+                status = ?, outcome = ?, is_secret = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                char_id,
+                char_name,
+                title,
+                str(payload.get("category", existing["category"])).strip() or "Investigación",
+                str(payload.get("period_label", existing["period_label"])).strip(),
+                str(payload.get("goal", existing["goal"])).strip(),
+                progress,
+                target_steps,
+                str(payload.get("status", existing["status"])).strip() or "En curso",
+                str(payload.get("outcome", existing["outcome"])).strip(),
+                _to_bool(payload["is_secret"]) if "is_secret" in payload else existing["is_secret"],
+                now,
+                project_id,
+            ),
+        )
+        _touch_chronicle(conn, cid)
+        row = conn.execute("SELECT * FROM downtime_projects WHERE id = ?", (project_id,)).fetchone()
+        conn.commit()
+        return serialize_downtime(row)
+
+
+def delete_downtime(db_path: Path | str, project_id: int) -> bool:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT chronicle_id FROM downtime_projects WHERE id = ?", (project_id,)).fetchone()
+        if not row:
+            return False
+        conn.execute("DELETE FROM downtime_projects WHERE id = ?", (project_id,))
         _touch_chronicle(conn, row["chronicle_id"])
         conn.commit()
         return True

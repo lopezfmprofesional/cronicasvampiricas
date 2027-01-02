@@ -82,6 +82,10 @@
           <span class="nav-icon">📚</span>
           <span class="nav-label">Códice y Handouts</span>
         </button>
+        <button class="nav-item" data-view="rumors_downtime" title="Rumores y Downtime">
+          <span class="nav-icon">📰</span>
+          <span class="nav-label">Rumores y Downtime</span>
+        </button>
         <button class="nav-item" data-view="relations" title="Mapa de Relaciones">
           <span class="nav-icon">☍</span>
           <span class="nav-label">Mapa de Relaciones</span>
@@ -117,9 +121,10 @@
             <button class="btn btn-sm btn-ghost" id="btn-new-chronicle" title="Crear nueva crónica">+ Crónica</button>
             <button class="btn btn-sm btn-ghost" id="btn-edit-chronicle" title="Editar crónica actual">Editar</button>
             <button class="btn btn-sm btn-ghost" id="btn-export-chronicle" title="Exportar crónica a JSON">Exportar</button>
-            <button class="btn btn-sm btn-ghost" id="btn-import-chronicle" title="Importar crónica desde JSON">Importar</button>
+            <button class="btn btn-sm btn-ghost" id="btn-export-zip" title="Exportar paquete portable ZIP (crónica + retratos + mapas)">📦 ZIP</button>
+            <button class="btn btn-sm btn-ghost" id="btn-import-chronicle" title="Importar crónica desde JSON o ZIP">Importar</button>
             <button class="btn btn-sm btn-ghost" id="btn-open-backups" title="Listar y restaurar copias de seguridad SQLite">💾 Respaldos</button>
-            <input type="file" id="import-file-input" accept="application/json,.json" hidden />
+            <input type="file" id="import-file-input" accept="application/json,.json,application/zip,.zip" hidden />
           </div>
         </div>
 
@@ -158,6 +163,10 @@
 
           <button class="btn btn-sm btn-ghost" id="btn-open-hunting" title="Tirada rápida de Caza y Resonancia (H)">
             🩸 Cazar
+          </button>
+
+          <button class="btn btn-sm btn-ghost" id="btn-open-survival" title="Supervivencia, Curación, Fuego/Sol y Diablerie (V)">
+            🩹 Vitae
           </button>
 
           <button class="btn btn-sm btn-ghost" id="btn-open-beast" title="Frenesí, Rötschreck y Remordimiento / Degeneración (F)">

@@ -90,6 +90,18 @@ export function exportCharacterMarkdown(ch, edition = "V5", hideSecrets = true) 
     for (const d of ch.disciplines) {
       lines.push(`- **${d.name}:** ${d.level}`);
     }
+    if (traits.powers.length) {
+      lines.push("\n### Poderes");
+      for (const p of traits.powers) {
+        lines.push(`- **${p.name}** (${p.discipline || "Disciplina"} Nv.${p.level})${p.roll ? ` — ${p.roll}` : ""}`);
+      }
+    }
+    if (traits.rituals.length) {
+      lines.push("\n### Rituales");
+      for (const r of traits.rituals) {
+        lines.push(`- **${r.name}** (${r.tradition || "Ritual"} Nv.${r.level})${r.roll ? ` — ${r.roll}` : ""}`);
+      }
+    }
     lines.push("");
   }
 
