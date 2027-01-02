@@ -94,3 +94,9 @@ export function getDomains({ includeHidden = false } = {}) {
   if (includeHidden || !state.hideSecrets) return list;
   return list.filter((d) => !d.is_secret);
 }
+
+export function getLocations({ includeHidden = false } = {}) {
+  const list = state.overview?.locations || [];
+  if (includeHidden || !state.hideSecrets) return list;
+  return list.filter((l) => !l.is_secret);
+}

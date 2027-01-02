@@ -27,6 +27,7 @@ const ENTITY_LABELS = {
   scene: "Escena",
   key_point: "Punto clave",
   rumor: "Rumor",
+  location: "Lugar",
 };
 
 function todayIso() {

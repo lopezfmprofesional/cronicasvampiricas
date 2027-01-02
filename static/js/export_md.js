@@ -541,6 +541,7 @@ export function printPlayerDossier(overview) {
   const pcs = (overview.characters || []).filter((c) => c.role === "pc" && !c.is_secret);
   const npcs = (overview.characters || []).filter((c) => c.role !== "pc" && !c.is_secret);
   const domains = (overview.domains || []).filter((d) => !d.is_secret);
+  const locations = (overview.locations || []).filter((l) => !l.is_secret);
   const pins = (overview.map_pins || []).filter((p) => !p.is_secret);
   const factions = (ch.factions || []).filter((f) => !f.is_secret);
   const stories = (overview.stories || []).filter((st) => !st.is_secret);
@@ -653,6 +654,18 @@ export function printPlayerDossier(overview) {
             </div>`).join("")}
         </div>` : ""}` : ""}
 
+    ${locations.length ? `
+      <h2>Lugares Conocidos (${locations.length})</h2>
+      <div class="grid-2">
+        ${locations.map((loc) => `
+          <div class="box">
+            <strong>${escapeHtml(loc.name)}</strong> <span class="tag">${escapeHtml(loc.location_type || "Lugar")}</span>
+            ${loc.address_area ? `<div style="font-size:8pt;color:#555">${escapeHtml(loc.address_area)}</div>` : ""}
+            ${loc.description ? `<div style="font-size:8.2pt;margin-top:3px">${escapeHtml(loc.description)}</div>` : ""}
+            ${loc.notable_events ? `<div style="font-size:8pt;margin-top:3px"><strong>Sucesos:</strong> ${escapeHtml(loc.notable_events)}</div>` : ""}
+          </div>`).join("")}
+      </div>` : ""}
+
     ${sessions.length ? `
       <h2 class="page-break">Diario de Sesiones</h2>
       ${sessions.slice().reverse().map((s) => {
@@ -713,6 +726,8 @@ export function printStorytellerScript(overview, storyId = null) {
   const kps = overview.key_points || [];
   const links = overview.scene_links || [];
   const items = overview.items || [];
+  const locations = overview.locations || [];
+  const locMap = new Map(locations.map((l) => [l.id, l]));
   const alerts = overview.night_alerts || [];
 
   const renderSceneBlock = (sc) => {
@@ -720,6 +735,10 @@ export function printStorytellerScript(overview, storyId = null) {
     const scKps = kps.filter((k) => k.scene_id === sc.id);
     const outLinks = links.filter((l) => l.source_id === sc.id);
     const scItems = items.filter((it) => it.scene_id === sc.id);
+    const linkedLoc = sc.location_id ? locMap.get(Number(sc.location_id)) : null;
+    const locLabel = linkedLoc
+      ? `${linkedLoc.name}${sc.location && sc.location !== linkedLoc.name ? ` (${sc.location})` : ""}`
+      : (sc.location || "");
     return `
       <div class="scene-box">
         <div class="scene-head">
@@ -730,7 +749,7 @@ export function printStorytellerScript(overview, storyId = null) {
             ${sc.is_secret ? `<span class="tag tag-secret">SECRETO ST</span>` : ""}
           </span>
         </div>
-        ${sc.location ? `<div class="sub"><strong>Lugar:</strong> ${escapeHtml(sc.location)}</div>` : ""}
+        ${locLabel ? `<div class="sub"><strong>Lugar:</strong> ${escapeHtml(locLabel)}</div>` : ""}
         ${sc.mood_sensory ? `<div class="sub"><em>Ambiente:</em> ${escapeHtml(sc.mood_sensory)}</div>` : ""}
         ${sc.objectives ? `<div class="sub"><strong>Objetivos:</strong> ${escapeHtml(sc.objectives)}</div>` : ""}
         ${sc.complications ? `<div class="sub"><strong>Complicaciones:</strong> ${escapeHtml(sc.complications)}</div>` : ""}
@@ -852,6 +871,12 @@ export function printStorytellerScript(overview, storyId = null) {
       <h2>Objetos Clave y Reliquias (${items.length})</h2>
       <ul>
         ${items.map((it) => `<li><strong>${escapeHtml(it.name)}</strong> [${escapeHtml(it.item_type)} · ${escapeHtml(it.status)}] — Portador: ${escapeHtml(it.holder_name || "Sin portador")}${it.secret_notes ? ` <span class="secret-inline">[SECRETO ST: ${escapeHtml(it.secret_notes)}]</span>` : ""}</li>`).join("")}
+      </ul>` : ""}
+
+    ${locations.length ? `
+      <h2>Lugares (${locations.length})</h2>
+      <ul>
+        ${locations.map((loc) => `<li><strong>${escapeHtml(loc.name)}</strong> [${escapeHtml(loc.location_type || "Lugar")}]${loc.address_area ? ` — ${escapeHtml(loc.address_area)}` : ""}${loc.is_secret ? ` <span class="tag tag-secret">SECRETO</span>` : ""}${loc.notable_events ? ` · Sucesos: ${escapeHtml(loc.notable_events)}` : ""}${loc.secret_notes ? ` <span class="secret-inline">[SECRETO ST: ${escapeHtml(loc.secret_notes)}]</span>` : ""}</li>`).join("")}
       </ul>` : ""}
 
     <footer style="margin-top:20px;text-align:center;font-size:7.6pt;color:#888;border-top:1px solid #d5c7c2;padding-top:6px">

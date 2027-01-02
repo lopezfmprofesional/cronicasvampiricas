@@ -400,6 +400,8 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 cx["image_url"] = _rw(cx.get("image_url"))
             for it in bundle.get("items") or []:
                 it["image_url"] = _rw(it.get("image_url"))
+            for loc in bundle.get("locations") or []:
+                loc["image_url"] = _rw(loc.get("image_url"))
 
         created = db.import_chronicle(self.db_path, bundle)
         created["imported_files"] = imported_files
@@ -596,6 +598,8 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                     _collect_url(cx.get("image_url"))
                 for it in bundle.get("items") or []:
                     _collect_url(it.get("image_url"))
+                for loc in bundle.get("locations") or []:
+                    _collect_url(loc.get("image_url"))
 
                 buf = io.BytesIO()
                 uploads_root = self._uploads_dir().resolve()
@@ -801,6 +805,14 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(created, HTTPStatus.CREATED)
                 return
 
+            m = re.fullmatch(r"/api/chronicles/(\d+)/locations", path)
+            if m:
+                cid = int(m.group(1))
+                created = db.create_location(self.db_path, cid, body)
+                EVENT_HUB.publish(cid, "locations")
+                self._send_json(created, HTTPStatus.CREATED)
+                return
+
             m = re.fullmatch(r"/api/trash/(\d+)/restore", path)
             if m:
                 restored = db.restore_trash_item(self.db_path, int(m.group(1)))
@@ -998,6 +1010,7 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 (r"/api/zones/(\d+)", db.update_map_zone, "Zona de mapa"),
                 (r"/api/alerts/(\d+)", db.update_night_alert, "Alerta nocturna"),
                 (r"/api/items/(\d+)", db.update_chronicle_item, "Objeto"),
+                (r"/api/locations/(\d+)", db.update_location, "Lugar"),
                 (r"/api/codex/(\d+)", db.update_codex_entry, "Entrada del códice"),
                 (r"/api/blood-bonds/(\d+)", db.update_blood_bond, "Vínculo de sangre"),
             ]
@@ -1208,6 +1221,7 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 (r"/api/zones/(\d+)", db.delete_map_zone, "Zona de mapa"),
                 (r"/api/alerts/(\d+)", db.delete_night_alert, "Alerta nocturna"),
                 (r"/api/items/(\d+)", db.delete_chronicle_item, "Objeto"),
+                (r"/api/locations/(\d+)", db.delete_location, "Lugar"),
                 (r"/api/trash/(\d+)", db.delete_trash_item, "Elemento de papelera"),
                 (r"/api/templates/(\d+)", db.delete_custom_template, "Plantilla"),
                 (r"/api/codex/(\d+)", db.delete_codex_entry, "Entrada del códice"),

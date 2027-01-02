@@ -248,6 +248,14 @@ export const api = {
   deleteItem: (id) =>
     request(`/api/items/${id}`, { method: "DELETE" }),
 
+  // Lugares / Localizaciones
+  createLocation: (cid, payload) =>
+    request(`/api/chronicles/${cid}/locations`, { method: "POST", body: payload }),
+  updateLocation: (id, payload) =>
+    request(`/api/locations/${id}`, { method: "PUT", body: payload }),
+  deleteLocation: (id) =>
+    request(`/api/locations/${id}`, { method: "DELETE" }),
+
   // Papelera de reciclaje
   listTrash: (cid) =>
     request(`/api/chronicles/${cid}/trash`),

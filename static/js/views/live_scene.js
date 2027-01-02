@@ -13,6 +13,7 @@ import {
 import { openSceneModal } from "./scenes.js";
 import { openCharacterSheetModal } from "./sheet.js";
 import { openKeyPointModal } from "./keypoints.js";
+import { openLocationDetailModal } from "./locations.js";
 import { openBeastCheckModal } from "../beast_checks.js";
 
 let activeLiveSceneId = null;
@@ -55,6 +56,10 @@ export function renderLiveSceneView(container, ctx) {
   );
   const presentChars = (sc.character_ids || []).map((id) => charMap.get(id)).filter(Boolean);
   const availableToAdd = allChars.filter((c) => !(sc.character_ids || []).includes(c.id));
+  const linkedLoc = sc.location_id
+    ? (ctx.state.overview.locations || []).find((l) => l.id === Number(sc.location_id) && (!ctx.state.hideSecrets || !l.is_secret))
+    : null;
+  const effectiveImageUrl = sc.image_url || linkedLoc?.image_url || "";
 
   const branchHtml = outgoingLinks.length
     ? outgoingLinks.map((l) => {
@@ -118,8 +123,13 @@ export function renderLiveSceneView(container, ctx) {
             ${sc.is_secret ? `<span class="badge badge-secret">Oculta</span>` : ""}
           </div>
           <h2 style="font-size:1.35rem;margin-bottom:4px">${escapeHtml(sc.title)}</h2>
-          ${sc.location ? `<div class="muted" style="font-size:0.86rem;margin-bottom:10px">⌖ ${escapeHtml(sc.location)}</div>` : ""}
-          ${sc.image_url ? `<img src="${escapeHtml(sc.image_url)}" alt="${escapeHtml(sc.title)}" class="live-scene-banner" />` : ""}
+          ${linkedLoc
+            ? `<div class="muted" style="font-size:0.86rem;margin-bottom:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                 <button type="button" class="badge badge-click badge-gold" data-ls-open-loc="${linkedLoc.id}">📍 ${escapeHtml(linkedLoc.name)}</button>
+                 ${sc.location && sc.location !== linkedLoc.name ? `<span>${escapeHtml(sc.location)}</span>` : ""}
+               </div>`
+            : (sc.location ? `<div class="muted" style="font-size:0.86rem;margin-bottom:10px">⌖ ${escapeHtml(sc.location)}</div>` : "")}
+          ${effectiveImageUrl ? `<img src="${escapeHtml(effectiveImageUrl)}" alt="${escapeHtml(sc.title)}" class="live-scene-banner" />` : ""}
           ${sc.mood_sensory ? `
             <div class="live-readaloud">
               <div class="scene-block-label">Ambiente sensorial (leer en voz alta)</div>
@@ -224,9 +234,9 @@ export function renderLiveSceneView(container, ctx) {
       const up = await ctx.api.patchSpotlight(ctx.state.activeChronicleId, {
         kind: "scene",
         title: sc.title,
-        subtitle: sc.location || `Sesión ${sc.session_number}`,
+        subtitle: sc.location || linkedLoc?.name || `Sesión ${sc.session_number}`,
         caption: sc.mood_sensory || "",
-        image_url: sc.image_url || "",
+        image_url: effectiveImageUrl,
       });
       ctx.state.overview.chronicle = { ...ctx.state.overview.chronicle, ...up };
       ctx.updateSpotlightPill();
@@ -240,6 +250,9 @@ export function renderLiveSceneView(container, ctx) {
   });
   container.querySelector("#ls-edit")?.addEventListener("click", () => openSceneModal(ctx, sc));
   container.querySelector("#ls-open-map")?.addEventListener("click", () => ctx.navigate("scene_map"));
+  container.querySelector("[data-ls-open-loc]")?.addEventListener("click", (e) => {
+    openLocationDetailModal(ctx, Number(e.currentTarget.dataset.lsOpenLoc));
+  });
 
   container.querySelectorAll("[data-ls-jump]").forEach((btn) => {
     btn.addEventListener("click", async () => {

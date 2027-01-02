@@ -168,6 +168,7 @@ CREATE TABLE IF NOT EXISTS scenes (
     scene_order INTEGER NOT NULL DEFAULT 1,
     title TEXT NOT NULL,
     location TEXT NOT NULL DEFAULT '',
+    location_id INTEGER,
     scene_type TEXT NOT NULL DEFAULT 'Investigación',
     status TEXT NOT NULL DEFAULT 'Planeada',
     mood_sensory TEXT NOT NULL DEFAULT '',
@@ -185,7 +186,28 @@ CREATE TABLE IF NOT EXISTS scenes (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE,
-    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE SET NULL
+    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE SET NULL,
+    FOREIGN KEY (location_id) REFERENCES locations(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS locations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chronicle_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    location_type TEXT NOT NULL DEFAULT 'Lugar',
+    domain_id INTEGER,
+    address_area TEXT NOT NULL DEFAULT '',
+    image_url TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    notable_events TEXT NOT NULL DEFAULT '',
+    character_ids_json TEXT NOT NULL DEFAULT '[]',
+    tags TEXT NOT NULL DEFAULT '',
+    is_secret INTEGER NOT NULL DEFAULT 0,
+    secret_notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE,
+    FOREIGN KEY (domain_id) REFERENCES domains(id) ON DELETE SET NULL
 );
 
 CREATE TABLE IF NOT EXISTS scene_links (
@@ -546,6 +568,7 @@ CREATE TABLE IF NOT EXISTS chronicle_items (
 
 CREATE INDEX IF NOT EXISTS idx_night_alerts_chronicle ON night_alerts(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_map_zones_chronicle ON map_zones(chronicle_id);
+CREATE INDEX IF NOT EXISTS idx_locations_chronicle ON locations(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_trash_items_chronicle ON trash_items(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_chronicle_items_chronicle ON chronicle_items(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_rumors_chronicle ON rumors(chronicle_id);
@@ -737,6 +760,14 @@ def serialize_chronicle_item(row: sqlite3.Row) -> dict[str, Any]:
     data["is_secret"] = bool(data.get("is_secret", 0))
     hist = _parse_json(data.pop("history_json", "[]"), [])
     data["history"] = hist if isinstance(hist, list) else []
+    return data
+
+
+def serialize_location(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    data["is_secret"] = bool(data.get("is_secret", 0))
+    cids = _parse_json(data.pop("character_ids_json", "[]"), [])
+    data["character_ids"] = cids if isinstance(cids, list) else []
     return data
 
 
@@ -1032,8 +1063,11 @@ def _migrate_db(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE scenes ADD COLUMN image_url TEXT NOT NULL DEFAULT ''")
     if scene_cols and "tags" not in scene_cols:
         conn.execute("ALTER TABLE scenes ADD COLUMN tags TEXT NOT NULL DEFAULT ''")
+    if scene_cols and "location_id" not in scene_cols:
+        conn.execute("ALTER TABLE scenes ADD COLUMN location_id INTEGER REFERENCES locations(id) ON DELETE SET NULL")
     if scene_cols:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_scenes_session ON scenes(session_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_scenes_location ON scenes(location_id)")
         if "sessions" in tables:
             conn.execute(
                 """
@@ -2208,6 +2242,13 @@ def get_overview(db_path: Path | str, chronicle_id: int) -> dict[str, Any] | Non
                 (chronicle_id,),
             ).fetchall()
         ]
+        locations = [
+            serialize_location(r)
+            for r in conn.execute(
+                "SELECT * FROM locations WHERE chronicle_id = ? ORDER BY name COLLATE NOCASE ASC",
+                (chronicle_id,),
+            ).fetchall()
+        ]
         trash_count = int(
             conn.execute(
                 "SELECT COUNT(*) FROM trash_items WHERE chronicle_id = ?",
@@ -2226,6 +2267,7 @@ def get_overview(db_path: Path | str, chronicle_id: int) -> dict[str, Any] | Non
             "stories": stories,
             "sessions": sessions,
             "domains": domains,
+            "locations": locations,
             "combat_entries": combat_entries,
             "map_pins": map_pins,
             "map_zones": map_zones,
@@ -2285,6 +2327,13 @@ def get_public_table_view(
     visible_rolls = [_strip_secret(rl) for rl in overview["rolls"] if not rl.get("is_secret")][:20]
     visible_stories = [_strip_secret(st) for st in overview.get("stories", []) if not st.get("is_secret")]
     visible_domains = [_strip_secret(d) for d in overview["domains"] if not d.get("is_secret")]
+    visible_locations = []
+    for loc in overview.get("locations", []):
+        if loc.get("is_secret"):
+            continue
+        clean_loc = _strip_secret(loc)
+        clean_loc["character_ids"] = [cid for cid in clean_loc.get("character_ids", []) if cid in visible_char_ids]
+        visible_locations.append(clean_loc)
     visible_pins = [_strip_secret(p) for p in overview["map_pins"] if not p.get("is_secret")]
     visible_zones = [_strip_secret(z) for z in overview.get("map_zones", []) if not z.get("is_secret")]
     handouts = [
@@ -2358,6 +2407,7 @@ def get_public_table_view(
         "rolls": visible_rolls,
         "stories": visible_stories,
         "domains": visible_domains,
+        "locations": visible_locations,
         "map_pins": visible_pins,
         "map_zones": visible_zones,
         "handouts": handouts,
@@ -2958,13 +3008,22 @@ def create_scene(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]
         def_x, def_y = _default_scene_position(conn, chronicle_id)
         gx = _to_float(payload.get("graph_x"), def_x) if "graph_x" in payload else def_x
         gy = _to_float(payload.get("graph_y"), def_y) if "graph_y" in payload else def_y
+        raw_lid = payload.get("location_id")
+        location_id = _to_int(raw_lid, 0) or None if raw_lid not in (None, "", 0, "0") else None
+        if location_id is not None:
+            lrow = conn.execute(
+                "SELECT id FROM locations WHERE id = ? AND chronicle_id = ?",
+                (location_id, chronicle_id),
+            ).fetchone()
+            if not lrow:
+                location_id = None
         cur = conn.execute(
             """
             INSERT INTO scenes (
-                chronicle_id, session_id, session_number, scene_order, title, location, scene_type,
+                chronicle_id, session_id, session_number, scene_order, title, location, location_id, scene_type,
                 status, mood_sensory, objectives, complications, summary, resolution,
                 is_secret, secret_notes, character_ids_json, image_url, tags, graph_x, graph_y, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 chronicle_id,
@@ -2973,6 +3032,7 @@ def create_scene(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]
                 max(1, _to_int(payload.get("scene_order"), 1)),
                 title,
                 str(payload.get("location", "")).strip(),
+                location_id,
                 str(payload.get("scene_type", "Investigación")).strip(),
                 str(payload.get("status", "Planeada")).strip(),
                 str(payload.get("mood_sensory", "")).strip(),
@@ -3042,11 +3102,24 @@ def update_scene(db_path: Path | str, scene_id: int, payload: dict[str, Any]) ->
                     session_id = None
         else:
             session_id = existing["session_id"]
+        if "location_id" in payload:
+            raw_lid = payload.get("location_id")
+            if raw_lid in (None, "", 0, "0"):
+                location_id = None
+            else:
+                cand_lid = _to_int(raw_lid, 0) or None
+                lrow = conn.execute(
+                    "SELECT id FROM locations WHERE id = ? AND chronicle_id = ?",
+                    (cand_lid, existing["chronicle_id"]),
+                ).fetchone()
+                location_id = int(lrow["id"]) if lrow else None
+        else:
+            location_id = existing["location_id"]
         now = _now_iso()
         conn.execute(
             """
             UPDATE scenes
-            SET session_id = ?, session_number = ?, scene_order = ?, title = ?, location = ?,
+            SET session_id = ?, session_number = ?, scene_order = ?, title = ?, location = ?, location_id = ?,
                 scene_type = ?, status = ?, mood_sensory = ?, objectives = ?,
                 complications = ?, summary = ?, resolution = ?, is_secret = ?,
                 secret_notes = ?, character_ids_json = ?, image_url = ?, tags = ?, updated_at = ?
@@ -3058,6 +3131,7 @@ def update_scene(db_path: Path | str, scene_id: int, payload: dict[str, Any]) ->
                 max(1, _to_int(payload.get("scene_order"), existing["scene_order"])),
                 title,
                 str(payload.get("location", existing["location"])).strip(),
+                location_id,
                 str(payload.get("scene_type", existing["scene_type"])).strip(),
                 str(payload.get("status", existing["status"])).strip(),
                 str(payload.get("mood_sensory", existing["mood_sensory"])).strip(),
@@ -3784,6 +3858,73 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
                 session_map[int(old_sess_id)] = se_cur.lastrowid
             session_num_map.setdefault(snum, se_cur.lastrowid)
 
+        # Importar dominios y lugares antes de escenas para poder remapear location_id
+        domain_map: dict[int, int] = {}
+        for dom in bundle.get("domains", []):
+            old_dom_id = dom.get("id")
+            old_ctrl = dom.get("controller_id")
+            d_cur = conn.execute(
+                """
+                INSERT INTO domains (
+                    chronicle_id, name, domain_type, controller_id, controller_name,
+                    hunting_difficulty, masquerade_status, description, conflicts,
+                    map_image_url, is_secret, secret_notes, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    new_cid,
+                    str(dom.get("name", "Dominio")).strip() or "Dominio",
+                    str(dom.get("domain_type", "Distrito / Dominio")),
+                    char_map.get(int(old_ctrl)) if old_ctrl is not None else None,
+                    str(dom.get("controller_name", "")),
+                    max(1, min(10, _to_int(dom.get("hunting_difficulty"), 3))),
+                    str(dom.get("masquerade_status", "Segura")),
+                    str(dom.get("description", "")),
+                    str(dom.get("conflicts", "")),
+                    str(dom.get("map_image_url", "")),
+                    _to_bool(dom.get("is_secret", False)),
+                    str(dom.get("secret_notes", "")),
+                    now,
+                    now,
+                ),
+            )
+            if old_dom_id is not None:
+                domain_map[int(old_dom_id)] = d_cur.lastrowid
+
+        location_map: dict[int, int] = {}
+        for loc in bundle.get("locations", []):
+            old_loc_id = loc.get("id")
+            old_did = loc.get("domain_id")
+            mapped_did = domain_map.get(int(old_did)) if old_did is not None else None
+            mapped_lcids = [char_map[i] for i in loc.get("character_ids", []) if i in char_map]
+            l_cur = conn.execute(
+                """
+                INSERT INTO locations (
+                    chronicle_id, name, location_type, domain_id, address_area,
+                    image_url, description, notable_events, character_ids_json,
+                    tags, is_secret, secret_notes, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    new_cid,
+                    str(loc.get("name", "Lugar")).strip() or "Lugar",
+                    str(loc.get("location_type", "Lugar")).strip() or "Lugar",
+                    mapped_did,
+                    str(loc.get("address_area", "")),
+                    str(loc.get("image_url", "")),
+                    str(loc.get("description", "")),
+                    str(loc.get("notable_events", "")),
+                    json.dumps(mapped_lcids, ensure_ascii=False),
+                    str(loc.get("tags", "")),
+                    _to_bool(loc.get("is_secret", False)),
+                    str(loc.get("secret_notes", "")),
+                    now,
+                    now,
+                ),
+            )
+            if old_loc_id is not None:
+                location_map[int(old_loc_id)] = l_cur.lastrowid
+
         scene_map: dict[int, int] = {}
         for sc in bundle.get("scenes", []):
             old_sid = sc.get("id")
@@ -3794,14 +3935,16 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
                 if old_sess_id is not None
                 else session_num_map.get(snum)
             )
+            old_lid = sc.get("location_id")
+            mapped_lid = location_map.get(int(old_lid)) if old_lid is not None else None
             mapped_cids = [char_map[i] for i in sc.get("character_ids", []) if i in char_map]
             s_cur = conn.execute(
                 """
                 INSERT INTO scenes (
-                    chronicle_id, session_id, session_number, scene_order, title, location, scene_type,
+                    chronicle_id, session_id, session_number, scene_order, title, location, location_id, scene_type,
                     status, mood_sensory, objectives, complications, summary, resolution,
                     is_secret, secret_notes, character_ids_json, image_url, tags, graph_x, graph_y, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     new_cid,
@@ -3810,6 +3953,7 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
                     max(1, _to_int(sc.get("scene_order"), 1)),
                     str(sc.get("title", "Escena")).strip() or "Escena",
                     str(sc.get("location", "")),
+                    mapped_lid,
                     str(sc.get("scene_type", "Investigación")),
                     str(sc.get("status", "Planeada")),
                     str(sc.get("mood_sensory", "")),
@@ -3970,38 +4114,6 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
                     str(rl.get("created_at", now)),
                 ),
             )
-
-        domain_map: dict[int, int] = {}
-        for dom in bundle.get("domains", []):
-            old_dom_id = dom.get("id")
-            old_ctrl = dom.get("controller_id")
-            d_cur = conn.execute(
-                """
-                INSERT INTO domains (
-                    chronicle_id, name, domain_type, controller_id, controller_name,
-                    hunting_difficulty, masquerade_status, description, conflicts,
-                    map_image_url, is_secret, secret_notes, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    new_cid,
-                    str(dom.get("name", "Dominio")).strip() or "Dominio",
-                    str(dom.get("domain_type", "Distrito / Dominio")),
-                    char_map.get(int(old_ctrl)) if old_ctrl is not None else None,
-                    str(dom.get("controller_name", "")),
-                    max(1, min(10, _to_int(dom.get("hunting_difficulty"), 3))),
-                    str(dom.get("masquerade_status", "Segura")),
-                    str(dom.get("description", "")),
-                    str(dom.get("conflicts", "")),
-                    str(dom.get("map_image_url", "")),
-                    _to_bool(dom.get("is_secret", False)),
-                    str(dom.get("secret_notes", "")),
-                    now,
-                    now,
-                ),
-            )
-            if old_dom_id is not None:
-                domain_map[int(old_dom_id)] = d_cur.lastrowid
 
         for hl in bundle.get("hunt_logs", []):
             old_cid = hl.get("character_id")
@@ -6236,6 +6348,11 @@ def restore_trash_item(db_path: Path | str, trash_id: int) -> dict[str, Any] | N
                 "SELECT 1 FROM sessions WHERE id = ? AND chronicle_id = ?", (sess_id, cid)
             ).fetchone():
                 sess_id = None
+            loc_id = _to_int(data.get("location_id"), 0) or None
+            if loc_id and not conn.execute(
+                "SELECT 1 FROM locations WHERE id = ? AND chronicle_id = ?", (loc_id, cid)
+            ).fetchone():
+                loc_id = None
             raw_cids = data.get("character_ids") if isinstance(data.get("character_ids"), list) else []
             valid_cids = []
             for chid in raw_cids:
@@ -6244,11 +6361,11 @@ def restore_trash_item(db_path: Path | str, trash_id: int) -> dict[str, Any] | N
             cur = conn.execute(
                 """
                 INSERT INTO scenes (
-                    chronicle_id, session_id, session_number, scene_order, title, location,
+                    chronicle_id, session_id, session_number, scene_order, title, location, location_id,
                     scene_type, status, mood_sensory, objectives, complications, summary,
                     resolution, is_secret, secret_notes, character_ids_json, image_url,
                     tags, graph_x, graph_y, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     cid,
@@ -6257,6 +6374,7 @@ def restore_trash_item(db_path: Path | str, trash_id: int) -> dict[str, Any] | N
                     max(1, _to_int(data.get("scene_order"), 1)),
                     str(data.get("title") or trow["title"] or "Escena restaurada").strip(),
                     str(data.get("location", "")),
+                    loc_id,
                     str(data.get("scene_type", "Investigación")),
                     str(data.get("status", "Planeada")),
                     str(data.get("mood_sensory", "")),
@@ -6338,6 +6456,43 @@ def restore_trash_item(db_path: Path | str, trash_id: int) -> dict[str, Any] | N
                 ),
             )
             restored = serialize_rumor(conn.execute("SELECT * FROM rumors WHERE id = ?", (cur.lastrowid,)).fetchone())
+        elif etype == "location":
+            dom_id = _to_int(data.get("domain_id"), 0) or None
+            if dom_id and not conn.execute(
+                "SELECT 1 FROM domains WHERE id = ? AND chronicle_id = ?", (dom_id, cid)
+            ).fetchone():
+                dom_id = None
+            raw_cids = data.get("character_ids") if isinstance(data.get("character_ids"), list) else []
+            valid_cids = []
+            for chid in raw_cids:
+                if conn.execute("SELECT 1 FROM characters WHERE id = ? AND chronicle_id = ?", (_to_int(chid, 0), cid)).fetchone():
+                    valid_cids.append(_to_int(chid, 0))
+            cur = conn.execute(
+                """
+                INSERT INTO locations (
+                    chronicle_id, name, location_type, domain_id, address_area,
+                    image_url, description, notable_events, character_ids_json,
+                    tags, is_secret, secret_notes, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    cid,
+                    str(data.get("name") or trow["title"] or "Lugar restaurado").strip(),
+                    str(data.get("location_type", "Lugar")).strip() or "Lugar",
+                    dom_id,
+                    str(data.get("address_area", "")),
+                    str(data.get("image_url", "")),
+                    str(data.get("description", "")),
+                    str(data.get("notable_events", "")),
+                    json.dumps(valid_cids, ensure_ascii=False),
+                    str(data.get("tags", "")),
+                    _to_bool(data.get("is_secret", False)),
+                    str(data.get("secret_notes", "")),
+                    now,
+                    now,
+                ),
+            )
+            restored = serialize_location(conn.execute("SELECT * FROM locations WHERE id = ?", (cur.lastrowid,)).fetchone())
         else:
             raise ValueError(f"Tipo de entidad no restaurable: {etype}")
 
@@ -6359,3 +6514,118 @@ def empty_trash(db_path: Path | str, chronicle_id: int) -> int:
         cur = conn.execute("DELETE FROM trash_items WHERE chronicle_id = ?", (chronicle_id,))
         conn.commit()
         return cur.rowcount
+
+
+# ---------------------------------------------------------------------------
+# Lugares / Localizaciones (enlazables desde escenas)
+# ---------------------------------------------------------------------------
+
+
+def create_location(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    name = str(payload.get("name", "")).strip()
+    if not name:
+        raise ValueError("El nombre del lugar es obligatorio.")
+    now = _now_iso()
+    with get_connection(db_path) as conn:
+        if not conn.execute("SELECT 1 FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone():
+            raise LookupError("Crónica no encontrada.")
+        domain_id = _to_int(payload.get("domain_id"), 0) or None
+        if domain_id:
+            drow = conn.execute(
+                "SELECT id FROM domains WHERE id = ? AND chronicle_id = ?",
+                (domain_id, chronicle_id),
+            ).fetchone()
+            if not drow:
+                domain_id = None
+        cur = conn.execute(
+            """
+            INSERT INTO locations (
+                chronicle_id, name, location_type, domain_id, address_area,
+                image_url, description, notable_events, character_ids_json,
+                tags, is_secret, secret_notes, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                chronicle_id,
+                name,
+                str(payload.get("location_type", "Lugar")).strip() or "Lugar",
+                domain_id,
+                str(payload.get("address_area", "")).strip(),
+                str(payload.get("image_url", "")).strip(),
+                str(payload.get("description", "")).strip(),
+                str(payload.get("notable_events", "")).strip(),
+                _dump_json(payload.get("character_ids"), []),
+                str(payload.get("tags", "")).strip(),
+                _to_bool(payload.get("is_secret", False)),
+                str(payload.get("secret_notes", "")).strip(),
+                now,
+                now,
+            ),
+        )
+        _touch_chronicle(conn, chronicle_id)
+        row = conn.execute("SELECT * FROM locations WHERE id = ?", (cur.lastrowid,)).fetchone()
+        conn.commit()
+        return serialize_location(row)
+
+
+def update_location(db_path: Path | str, location_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT * FROM locations WHERE id = ?", (location_id,)).fetchone()
+        if not existing:
+            return None
+        cid = existing["chronicle_id"]
+        name = str(payload.get("name", existing["name"])).strip()
+        if not name:
+            raise ValueError("El nombre del lugar es obligatorio.")
+        if "domain_id" in payload:
+            domain_id = _to_int(payload.get("domain_id"), 0) or None
+            if domain_id:
+                drow = conn.execute(
+                    "SELECT id FROM domains WHERE id = ? AND chronicle_id = ?",
+                    (domain_id, cid),
+                ).fetchone()
+                if not drow:
+                    domain_id = None
+        else:
+            domain_id = existing["domain_id"]
+        now = _now_iso()
+        conn.execute(
+            """
+            UPDATE locations
+            SET name = ?, location_type = ?, domain_id = ?, address_area = ?,
+                image_url = ?, description = ?, notable_events = ?, character_ids_json = ?,
+                tags = ?, is_secret = ?, secret_notes = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                name,
+                str(payload.get("location_type", existing["location_type"])).strip() or "Lugar",
+                domain_id,
+                str(payload.get("address_area", existing["address_area"])).strip(),
+                str(payload.get("image_url", existing["image_url"])).strip(),
+                str(payload.get("description", existing["description"])).strip(),
+                str(payload.get("notable_events", existing["notable_events"])).strip(),
+                _dump_json(payload["character_ids"], []) if "character_ids" in payload else existing["character_ids_json"],
+                str(payload.get("tags", existing["tags"])).strip(),
+                _to_bool(payload["is_secret"]) if "is_secret" in payload else existing["is_secret"],
+                str(payload.get("secret_notes", existing["secret_notes"])).strip(),
+                now,
+                location_id,
+            ),
+        )
+        _touch_chronicle(conn, cid)
+        row = conn.execute("SELECT * FROM locations WHERE id = ?", (location_id,)).fetchone()
+        conn.commit()
+        return serialize_location(row)
+
+
+def delete_location(db_path: Path | str, location_id: int) -> bool:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT * FROM locations WHERE id = ?", (location_id,)).fetchone()
+        if not row:
+            return False
+        _archive_to_trash(conn, row["chronicle_id"], "location", row["name"], serialize_location(row))
+        conn.execute("DELETE FROM locations WHERE id = ?", (location_id,))
+        _touch_chronicle(conn, row["chronicle_id"])
+        conn.commit()
+        return True

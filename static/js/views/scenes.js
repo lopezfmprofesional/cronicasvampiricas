@@ -14,6 +14,7 @@ import {
 import { openCharacterSheetModal } from "./sheet.js";
 import { openSessionModal } from "./sessions.js";
 import { openKeyPointModal } from "./keypoints.js";
+import { openLocationDetailModal } from "./locations.js";
 import {
   downloadTextFile,
   slugFilename,
@@ -632,6 +633,12 @@ export function renderScenesView(container, ctx) {
   container.querySelectorAll("[data-wiki-domain]").forEach((btn) => {
     btn.addEventListener("click", () => ctx.navigate("domains"));
   });
+  container.querySelectorAll("[data-open-location], [data-wiki-location]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = Number(btn.dataset.openLocation || btn.dataset.wikiLocation);
+      if (id) openLocationDetailModal(ctx, id);
+    });
+  });
   container.querySelectorAll("[data-open-kp]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const kp = (ctx.state.overview.key_points || []).find((k) => k.id === Number(btn.dataset.openKp));
@@ -805,7 +812,18 @@ function renderSceneCard(sc, charMap, hideSecrets, reorder = null, linkedKps = [
             ${sc.is_secret ? `<span class="badge badge-secret">Oculta</span>` : ""}
           </div>
           <h3>${escapeHtml(sc.title)}</h3>
-          ${sc.location ? `<div class="muted" style="font-size:0.82rem">⌖ ${escapeHtml(sc.location)}</div>` : ""}
+          ${(() => {
+            const linkedLoc = sc.location_id
+              ? (overview?.locations || []).find((l) => l.id === Number(sc.location_id) && (!hideSecrets || !l.is_secret))
+              : null;
+            if (linkedLoc) {
+              return `<div class="muted" style="font-size:0.82rem;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <button type="button" class="badge badge-click badge-gold" data-open-location="${linkedLoc.id}" title="Ver ficha del lugar">📍 ${escapeHtml(linkedLoc.name)}</button>
+                ${sc.location && sc.location !== linkedLoc.name ? `<span>${escapeHtml(sc.location)}</span>` : ""}
+              </div>`;
+            }
+            return sc.location ? `<div class="muted" style="font-size:0.82rem">⌖ ${escapeHtml(sc.location)}</div>` : "";
+          })()}
         </div>
         <div class="card-actions">
           ${reorderBtns}
@@ -874,6 +892,7 @@ export function openSceneModal(ctx, existing = null, defaultSessionId = null) {
     character_ids: [],
   };
   const selectedSessionId = sc.session_id ?? (defaultSess ? defaultSess.id : "");
+  const allLocations = (ctx.state.overview?.locations || []);
   const chars = getCharacters({ includeHidden: true });
   const selectedSet = new Set(sc.character_ids || []);
   let imageUrl = sc.image_url || "";
@@ -913,8 +932,15 @@ export function openSceneModal(ctx, existing = null, defaultSessionId = null) {
           ${SCENE_STATUSES.map((st) => `<option value="${st}" ${sc.status === st ? "selected" : ""}>${st}</option>`).join("")}
         </select>
       </div>
-      <div class="field form-full">
-        <label for="s-loc">Localización</label>
+      <div class="field">
+        <label for="s-location-id">Lugar enlazado (ficha de Lugares)</label>
+        <select id="s-location-id">
+          <option value="">— Ninguno —</option>
+          ${allLocations.map((loc) => `<option value="${loc.id}" data-locname="${escapeHtml(loc.name)}" ${Number(sc.location_id) === loc.id ? "selected" : ""}>📍 ${escapeHtml(loc.name)} (${escapeHtml(loc.location_type || "Lugar")})</option>`).join("")}
+        </select>
+      </div>
+      <div class="field">
+        <label for="s-loc">Localización (texto breve)</label>
         <input id="s-loc" value="${escapeHtml(sc.location)}" placeholder="Ej: Elíseo, club nocturno, alcantarillas..." />
       </div>
       <div class="field form-full" style="flex-direction:row;align-items:center;gap:10px;flex-wrap:wrap">
@@ -1000,6 +1026,16 @@ export function openSceneModal(ctx, existing = null, defaultSessionId = null) {
           imgClear.classList.add("hidden");
         });
         root.querySelector("#btn-cancel-sc").addEventListener("click", ctx.closeModal);
+        const locSel = root.querySelector("#s-location-id");
+        const locTxt = root.querySelector("#s-loc");
+        let lastAutoLoc = locSel?.options[locSel.selectedIndex]?.dataset?.locname || "";
+        locSel?.addEventListener("change", () => {
+          const picked = locSel.options[locSel.selectedIndex]?.dataset?.locname || "";
+          if (picked && (!locTxt.value.trim() || locTxt.value.trim() === lastAutoLoc)) {
+            locTxt.value = picked;
+          }
+          lastAutoLoc = picked;
+        });
         root.querySelector("#scene-form").addEventListener("submit", async (e) => {
           e.preventDefault();
           const charIds = [...root.querySelectorAll('input[name="sc-chars"]:checked')].map((el) => Number(el.value));
@@ -1007,6 +1043,7 @@ export function openSceneModal(ctx, existing = null, defaultSessionId = null) {
           const sessIdVal = sessSel.value ? Number(sessSel.value) : null;
           const opt = sessSel.options[sessSel.selectedIndex];
           const sessNum = opt?.dataset?.snum ? Number(opt.dataset.snum) : (sc.session_number || 1);
+          const locIdVal = locSel?.value ? Number(locSel.value) : null;
 
           const payload = {
             title: root.querySelector("#s-title").value.trim(),
@@ -1015,6 +1052,7 @@ export function openSceneModal(ctx, existing = null, defaultSessionId = null) {
             scene_order: Number(root.querySelector("#s-order").value) || 1,
             scene_type: root.querySelector("#s-type").value,
             status: root.querySelector("#s-status").value,
+            location_id: locIdVal,
             location: root.querySelector("#s-loc").value.trim(),
             mood_sensory: root.querySelector("#s-mood").value.trim(),
             objectives: root.querySelector("#s-obj").value.trim(),

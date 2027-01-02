@@ -229,6 +229,7 @@ class TestDatabaseAndAPI(unittest.TestCase):
             "/js/survival_guide.js",
             "/js/views/rumors_downtime.js",
             "/js/trash_stats.js",
+            "/js/views/locations.js",
         ]:
             st, h, content = self._req("GET", asset)
             self.assertEqual(st, 200, f"Fallo cargando {asset}")
@@ -1660,6 +1661,116 @@ class TestDatabaseAndAPI(unittest.TestCase):
         self.assertEqual(imp_zone["domain_id"], imp_dom_id)
         imp_diogo_id = next(c["id"] for c in imp_ov["characters"] if c["name"] == "Diogo")
         self.assertEqual(imp_ov["items"][0]["holder_id"], imp_diogo_id)
+
+    def test_locations_scene_linking_trash_public_and_zip(self):
+        import io as _io
+        import zipfile as _zipfile
+
+        st, _, ch = self._req("POST", "/api/chronicles", {"title": "Toledo Lugares", "edition": "VDA20"})
+        self.assertEqual(st, 201)
+        cid = ch["id"]
+
+        # Imagen local para probar empaquetado ZIP
+        tiny_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        st, _, up = self._req("POST", "/api/uploads", {"filename": "abadia.png", "data_url": tiny_png})
+        self.assertEqual(st, 201)
+
+        st, _, dom = self._req("POST", f"/api/chronicles/{cid}/domains", {"name": "Alcázar"})
+        self.assertEqual(st, 201)
+        st, _, pc = self._req("POST", f"/api/chronicles/{cid}/characters", {"role": "pc", "name": "Sancho"})
+        self.assertEqual(st, 201)
+        st, _, sec_npc = self._req("POST", f"/api/chronicles/{cid}/characters", {"role": "antagonist", "name": "Inquisidor Oculto", "is_secret": True})
+        self.assertEqual(st, 201)
+
+        # 1. Crear lugar público con foto, sucesos, vampiros (uno visible, uno secreto) y lugar secreto
+        st, _, loc_pub = self._req("POST", f"/api/chronicles/{cid}/locations", {
+            "name": "Abadía de San Vicente",
+            "location_type": "Iglesia / Abadía",
+            "domain_id": dom["id"],
+            "address_area": "Muralla Norte",
+            "image_url": up["url"],
+            "description": "Vieja abadía gótica con criptas húmedas.",
+            "notable_events": "Incendio del relicario en 1241.",
+            "character_ids": [pc["id"], sec_npc["id"]],
+            "tags": "iglesia, cripta",
+            "is_secret": False,
+            "secret_notes": "PASADIZO_SECRETO_ST",
+        })
+        self.assertEqual(st, 201)
+        self.assertEqual(loc_pub["image_url"], up["url"])
+
+        st, _, loc_sec = self._req("POST", f"/api/chronicles/{cid}/locations", {
+            "name": "Cámara de los Herejes",
+            "is_secret": True,
+        })
+        self.assertEqual(st, 201)
+
+        # 2. Enlazar escena con el lugar
+        st, _, sc = self._req("POST", f"/api/chronicles/{cid}/scenes", {
+            "title": "Audiencia en la Cripta",
+            "location_id": loc_pub["id"],
+            "location": loc_pub["name"],
+        })
+        self.assertEqual(st, 201)
+        self.assertEqual(sc["location_id"], loc_pub["id"])
+
+        # 3. Filtrado público en /mesa
+        st, _, pub = self._req("GET", f"/api/public/chronicles/{cid}/table")
+        self.assertEqual(st, 200)
+        self.assertEqual(len(pub["locations"]), 1)
+        pub_loc = pub["locations"][0]
+        self.assertEqual(pub_loc["name"], "Abadía de San Vicente")
+        self.assertNotIn("secret_notes", pub_loc)
+        self.assertNotIn("is_secret", pub_loc)
+        self.assertEqual(pub_loc["character_ids"], [pc["id"]])  # el PNJ secreto fue filtrado
+
+        # 4. Papelera y restauración de lugar
+        st, _, _ = self._req("DELETE", f"/api/locations/{loc_sec['id']}")
+        self.assertEqual(st, 200)
+        st, _, trash_res = self._req("GET", f"/api/chronicles/{cid}/trash")
+        self.assertEqual(st, 200)
+        self.assertEqual(len(trash_res["trash"]), 1)
+        self.assertEqual(trash_res["trash"][0]["entity_type"], "location")
+        st, _, rest = self._req("POST", f"/api/trash/{trash_res['trash'][0]['id']}/restore", {})
+        self.assertEqual(st, 200)
+        self.assertEqual(rest["restored"]["name"], "Cámara de los Herejes")
+
+        # 5. Exportar/importar JSON remapea domain_id, character_ids y scenes.location_id
+        st, _, bundle = self._req("GET", f"/api/chronicles/{cid}/export")
+        self.assertEqual(st, 200)
+        self.assertEqual(len(bundle["locations"]), 2)
+        st, _, imp = self._req("POST", "/api/chronicles/import", bundle)
+        self.assertEqual(st, 201)
+        st, _, imp_ov = self._req("GET", f"/api/chronicles/{imp['id']}/overview")
+        self.assertEqual(st, 200)
+        imp_dom_id = imp_ov["domains"][0]["id"]
+        imp_pc_id = next(c["id"] for c in imp_ov["characters"] if c["name"] == "Sancho")
+        imp_loc = next(l for l in imp_ov["locations"] if l["name"] == "Abadía de San Vicente")
+        self.assertEqual(imp_loc["domain_id"], imp_dom_id)
+        self.assertIn(imp_pc_id, imp_loc["character_ids"])
+        self.assertEqual(imp_ov["scenes"][0]["location_id"], imp_loc["id"])
+
+        # 6. Exportar/importar ZIP empaqueta la foto del lugar
+        with urllib.request.urlopen(f"{self.base_url}/api/chronicles/{cid}/export-zip", timeout=10) as resp:
+            self.assertEqual(resp.status, 200)
+            zip_bytes = resp.read()
+        with _zipfile.ZipFile(_io.BytesIO(zip_bytes), "r") as zf:
+            img_name = up["url"].split("/")[-1]
+            self.assertIn(f"uploads/{img_name}", zf.namelist())
+
+        req = urllib.request.Request(
+            f"{self.base_url}/api/chronicles/import-zip",
+            data=zip_bytes,
+            headers={"Content-Type": "application/zip"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            self.assertEqual(resp.status, 201)
+            zip_imp = json.loads(resp.read().decode("utf-8"))
+        self.assertGreaterEqual(zip_imp["imported_files"], 1)
+        st, _, zip_ov = self._req("GET", f"/api/chronicles/{zip_imp['id']}/overview")
+        zip_loc = next(l for l in zip_ov["locations"] if l["name"] == "Abadía de San Vicente")
+        self.assertTrue(zip_loc["image_url"].startswith("/uploads/"))
 
 
 class TestQRCode(unittest.TestCase):

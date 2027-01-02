@@ -1,7 +1,7 @@
 // Orquestador principal de la SPA Noctis Codex
 
 import { api } from "./api.js";
-import { state, getEdition, getCharacters, getScenes, getKeyPoints } from "./state.js";
+import { state, getEdition, getCharacters, getScenes, getKeyPoints, getLocations } from "./state.js";
 import {
   escapeHtml,
   editionLabel,
@@ -38,6 +38,7 @@ import { renderReferenceView } from "./views/reference.js";
 import { renderCombatView } from "./views/combat.js";
 import { renderSessionsView } from "./views/sessions.js";
 import { renderDomainsView } from "./views/domains.js";
+import { renderLocationsView, openLocationDetailModal } from "./views/locations.js";
 import { renderCodexView, openQuickWhisperModal } from "./views/codex.js";
 import { renderTimelineView } from "./views/timeline.js";
 import { toggleAudioBar } from "./audio_bar.js";
@@ -243,6 +244,7 @@ function updateBadges() {
   set("badge-npcs", npcs);
   set("badge-scenes", scenes);
   set("badge-kp", kps);
+  set("badge-locations", getLocations().length);
   set("badge-sessions", (state.overview?.sessions || []).filter((s) => !state.hideSecrets || !s.is_secret).length);
   const trashBtn = document.getElementById("btn-open-trash");
   if (trashBtn) {
@@ -986,6 +988,9 @@ export function renderActiveView() {
     case "domains":
       renderDomainsView(container, ctx);
       break;
+    case "locations":
+      renderLocationsView(container, ctx);
+      break;
     case "combat":
       renderCombatView(container, ctx);
       break;
@@ -1296,6 +1301,17 @@ function handleGlobalSearch(query) {
         sub: `${k.category} · ${k.visibility}`,
         kind: "Punto Clave",
         action: () => navigate("keypoints"),
+      });
+    }
+  }
+  for (const loc of getLocations()) {
+    const hay = `${loc.name} ${loc.location_type} ${loc.address_area} ${loc.description} ${loc.notable_events} ${loc.tags}`.toLowerCase();
+    if (hay.includes(q)) {
+      hits.push({
+        label: loc.name,
+        sub: `${loc.location_type || "Lugar"}${loc.address_area ? ` · ${loc.address_area}` : ""}`,
+        kind: "Lugar",
+        action: () => openLocationDetailModal(ctx, loc.id),
       });
     }
   }
@@ -1717,6 +1733,11 @@ function bindGlobalEvents() {
     const tagBtn = ev.target.closest("[data-tag-jump]");
     if (tagBtn) {
       openTagExplorerModal(ctx, tagBtn.dataset.tagJump);
+      return;
+    }
+    const locBtn = ev.target.closest("[data-wiki-location]");
+    if (locBtn) {
+      openLocationDetailModal(ctx, Number(locBtn.dataset.wikiLocation));
       return;
     }
     handleTrackerInteraction(ev);

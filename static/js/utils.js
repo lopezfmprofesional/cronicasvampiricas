@@ -252,6 +252,7 @@ export function renderWikiLinksHtml(rawText, overview, hideSecrets = false) {
   const chars = (overview?.characters || []).filter((c) => !hideSecrets || !c.is_secret);
   const codex = (overview?.codex_entries || []).filter((e) => !hideSecrets || !e.is_secret);
   const domains = (overview?.domains || []).filter((d) => !hideSecrets || !d.is_secret);
+  const locations = (overview?.locations || []).filter((l) => !hideSecrets || !l.is_secret);
 
   let html = escapeHtml(String(rawText));
   html = html.replace(/\[\[([^\]]+)\]\]/g, (_, target) => {
@@ -261,6 +262,10 @@ export function renderWikiLinksHtml(rawText, overview, hideSecrets = false) {
     if (ch) {
       return `<button type="button" class="wiki-link" data-wiki-char="${ch.id}" title="Abrir hoja de ${escapeHtml(ch.name)}">${escapeHtml(clean)}</button>`;
     }
+    const loc = locations.find((l) => l.name.toLowerCase() === lc);
+    if (loc) {
+      return `<button type="button" class="wiki-link" data-wiki-location="${loc.id}" title="Ver lugar: ${escapeHtml(loc.name)}">📍 ${escapeHtml(clean)}</button>`;
+    }
     const en = codex.find((e) => e.title.toLowerCase() === lc);
     if (en) {
       return `<button type="button" class="wiki-link" data-wiki-codex="${en.id}" title="Leer entrada del Códice: ${escapeHtml(en.title)}">${escapeHtml(clean)}</button>`;
@@ -269,7 +274,7 @@ export function renderWikiLinksHtml(rawText, overview, hideSecrets = false) {
     if (dm) {
       return `<button type="button" class="wiki-link" data-wiki-domain="${dm.id}" title="Ir al dominio: ${escapeHtml(dm.name)}">${escapeHtml(clean)}</button>`;
     }
-    return `<span class="wiki-link unresolved" title="No encontrado en personajes, códice o dominios">${escapeHtml(clean)}</span>`;
+    return `<span class="wiki-link unresolved" title="No encontrado en personajes, lugares, códice o dominios">${escapeHtml(clean)}</span>`;
   });
   return html.replace(/\n/g, "<br/>");
 }
@@ -296,6 +301,18 @@ export const KP_IMPORTANCE = ["Baja", "Media", "Alta", "Crítica"];
 export const BOON_TYPES = ["Trivial", "Menor", "Mayor", "de Vida"];
 export const BOON_STATUSES = ["Pendiente", "Saldada", "En disputa", "Anulada"];
 export const PIN_TYPES = ["Dominio", "Refugio", "Elíseo", "Escena", "Peligro", "Caza", "Otro"];
+
+export const LOCATION_TYPES = [
+  "Refugio",
+  "Elíseo",
+  "Club / Local nocturno",
+  "Iglesia / Abadía",
+  "Guarida / Subterráneo",
+  "Mansión / Palacio",
+  "Institución mortal",
+  "Calle / Distrito",
+  "Otro",
+];
 
 export function parseTimeToMinutes(hhmm) {
   const m = String(hhmm || "22:00").match(/^(\d{1,2}):(\d{2})$/);

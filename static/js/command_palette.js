@@ -1,9 +1,10 @@
 // Paleta de comandos rápida (Ctrl + K)
 
-import { getCharacters, getScenes, getKeyPoints, getDomains } from "./state.js";
+import { getCharacters, getScenes, getKeyPoints, getDomains, getLocations } from "./state.js";
 import { escapeHtml, roleLabel, parseTimeToMinutes, formatMinutesToTime } from "./utils.js";
 import { openCharacterSheetModal } from "./views/sheet.js";
 import { openKeyPointModal } from "./views/keypoints.js";
+import { openLocationDetailModal } from "./views/locations.js";
 import { openHuntingModal } from "./hunting.js";
 import { openBeastCheckModal } from "./beast_checks.js";
 import { openSurvivalModal } from "./survival_guide.js";
@@ -83,6 +84,7 @@ export function openCommandPalette(ctx) {
     { group: "Acciones", icon: "📊", title: "Estadísticas de la Crónica", sub: "Gráficos SVG de tiradas, clanes y PX", keywords: "stats graficos resumen metricas", run: () => openChronicleStatsModal(ctx) },
     { group: "Acciones", icon: "⏰", title: "Alertas nocturnas programadas", sub: "Configurar eventos en el reloj", keywords: "reloj alarma evento hora", run: () => document.getElementById("btn-night-clock")?.click() },
     { group: "Acciones", icon: "👥", title: "Generar grupo / escuadra entera", sub: "Varios PNJs relacionados en 1 clic", keywords: "escuadra coterie manada faccion masillas", run: () => openQuickNpcModal(ctx, { initialMode: "group" }) },
+    { group: "Acciones", icon: "📍", title: "Ir a Lugares y Localizaciones", sub: "Fotos, sucesos, vampiros y escenas enlazadas", keywords: "lugares sitios refugios eliseo mapas", run: () => ctx.navigate("locations") },
   );
 
   if (ov.chronicle.spotlight?.active) {
@@ -146,6 +148,17 @@ export function openCommandPalette(ctx) {
       sub: `${dm.domain_type} · Dif. Caza ${dm.hunting_difficulty}`,
       keywords: dm.controller_name || "",
       run: () => ctx.navigate("domains"),
+    });
+  }
+
+  for (const loc of getLocations({ includeHidden: true })) {
+    items.push({
+      group: "Lugares",
+      icon: "📍",
+      title: loc.name,
+      sub: `${loc.location_type || "Lugar"}${loc.address_area ? ` · ${loc.address_area}` : ""}`,
+      keywords: `${loc.description || ""} ${loc.notable_events || ""} ${loc.tags || ""}`,
+      run: () => openLocationDetailModal(ctx, loc.id),
     });
   }
 

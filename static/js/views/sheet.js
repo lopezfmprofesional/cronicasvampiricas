@@ -31,7 +31,8 @@ import {
 import { openBeastCheckModal } from "../beast_checks.js";
 import { openSurvivalModal } from "../survival_guide.js";
 import { openKeyPointModal } from "./keypoints.js";
-import { DISCIPLINES_SUMMARY, RITUALS_SUMMARY } from "../reference_data.js";
+import { openLocationDetailModal } from "./locations.js";
+import { DISCIPLINES_SUMMARY, THAUMATURGY_PATHS, RITUALS_SUMMARY } from "../reference_data.js";
 
 function renderDotTrack(category, name, value, max = 5) {
   let pips = "";
@@ -421,9 +422,14 @@ export function openCharacterSheetModal(ctx, characterId) {
 
   const renderPowersAndRitualsBlock = (traits, ed) => {
     const discCat = DISCIPLINES_SUMMARY[ed] || DISCIPLINES_SUMMARY.V5 || [];
+    const pathCat = THAUMATURGY_PATHS[ed] || [];
     const ritCat = RITUALS_SUMMARY[ed] || RITUALS_SUMMARY.V5 || [];
     const powerOpts = discCat.flatMap((d) => (d.powers || []).map((p) => ({
       key: `${d.name}|${p.level}|${p.name}|${p.roll || ""}|${p.attr || ""}|${p.trait || ""}`,
+      label: `${d.name} Nv.${p.level} — ${p.name}`,
+    })));
+    const pathOpts = pathCat.flatMap((d) => (d.powers || []).map((p) => ({
+      key: `Senda: ${d.name}|${p.level}|${p.name}|${p.roll || ""}|${p.attr || ""}|${p.trait || ""}`,
       label: `${d.name} Nv.${p.level} — ${p.name}`,
     })));
     const ritOpts = ritCat.map((r) => ({
@@ -462,8 +468,13 @@ export function openCharacterSheetModal(ctx, characterId) {
           </div>` : `<div class="muted" style="font-size:0.78rem;margin-bottom:6px">Añade poderes concretos, sendas taumatúrgicas o rituales para tirarlos en 1 clic.</div>`}
         <div class="power-add-grid">
           <select id="pw-preset" data-no-dirty>
-            <option value="">+ Añadir poder de Disciplina…</option>
-            ${powerOpts.map((o) => `<option value="${escapeHtml(o.key)}">${escapeHtml(o.label)}</option>`).join("")}
+            <option value="">+ Añadir poder / senda taumatúrgica…</option>
+            <optgroup label="Disciplinas">
+              ${powerOpts.map((o) => `<option value="${escapeHtml(o.key)}">${escapeHtml(o.label)}</option>`).join("")}
+            </optgroup>
+            ${pathOpts.length ? `<optgroup label="Sendas Taumatúrgicas / Ramas">
+              ${pathOpts.map((o) => `<option value="${escapeHtml(o.key)}">${escapeHtml(o.label)}</option>`).join("")}
+            </optgroup>` : ""}
           </select>
           <select id="rt-preset" data-no-dirty>
             <option value="">+ Añadir ritual / ceremonia…</option>
@@ -500,6 +511,9 @@ export function openCharacterSheetModal(ctx, characterId) {
       (r) => r.character_id === ch.id && (!hideSec || !r.is_secret),
     ).slice(0, 8);
     const hunts = (ov.hunt_logs || []).filter((h) => h.character_id === ch.id).slice(0, 6);
+    const locations = (ov.locations || []).filter(
+      (l) => (l.character_ids || []).includes(ch.id) && (!hideSec || !l.is_secret),
+    );
 
     return `
       <div class="grid-2" style="gap:12px">
@@ -562,6 +576,18 @@ export function openCharacterSheetModal(ctx, characterId) {
                   <span class="badge ${h.success ? "badge-emerald" : "badge-crimson"}">${h.success ? "Éxito" : "Fallo"}</span>
                 </div>`).join("")}
             </div>` : ""}
+        </div>
+
+        <div class="sheet-section" style="margin:0;grid-column:1 / -1">
+          <h3>📍 Lugares relacionados (${locations.length})</h3>
+          ${locations.length ? `
+            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px;margin-top:8px">
+              ${locations.map((loc) => `
+                <button type="button" class="hist-link-row" data-hist-location="${loc.id}">
+                  <span><strong>${escapeHtml(loc.name)}</strong><div class="muted" style="font-size:0.74rem">${escapeHtml(loc.location_type || "Lugar")}${loc.address_area ? ` · ${escapeHtml(loc.address_area)}` : ""}</div></span>
+                  <span class="badge badge-gold">📍</span>
+                </button>`).join("")}
+            </div>` : `<div class="muted" style="font-size:0.8rem;margin-top:6px">No aparece vinculado a ningún lugar todavía.</div>`}
         </div>
       </div>`;
   };
@@ -686,11 +712,12 @@ export function openCharacterSheetModal(ctx, characterId) {
         const p = traits.powers[Number(btn.dataset.rollPower)];
         if (!p) return;
         const pool = (p.attr ? getTraitValue(ch, p.attr, edition) : 0) + (p.trait ? getTraitValue(ch, p.trait, edition) : 0);
+        const isThaumPath = /^(Senda:|Vía |Koldunismo:)/i.test(p.discipline || "");
         ctx.openDiceDrawer({
           characterId: String(ch.id),
           pool: pool > 0 ? pool : (ch.quick_pool || 5),
           hunger: edition === "V5" ? (ch.hunger ?? 0) : 0,
-          difficulty: edition === "V5" ? 3 : 6,
+          difficulty: edition === "V5" ? 3 : (isThaumPath ? Math.min(9, (Number(p.level) || 1) + 3) : 6),
           label: `${p.discipline}: ${p.name}`,
         });
       });
@@ -722,6 +749,11 @@ export function openCharacterSheetModal(ctx, characterId) {
       btn.addEventListener("click", () => {
         const kp = ctx.state.overview.key_points.find((k) => k.id === Number(btn.dataset.histKp));
         if (kp) openKeyPointModal(ctx, kp);
+      });
+    });
+    root.querySelectorAll("[data-hist-location]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        openLocationDetailModal(ctx, Number(btn.dataset.histLocation));
       });
     });
 
