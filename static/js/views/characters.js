@@ -189,6 +189,27 @@ export function renderCharactersView(container, ctx, mode = "pc") {
     });
   });
 
+  container.querySelectorAll("[data-spot-char]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const ch = ctx.state.overview.characters.find((c) => c.id === Number(btn.dataset.spotChar));
+      if (!ch) return;
+      try {
+        const up = await ctx.api.patchSpotlight(ctx.state.activeChronicleId, {
+          kind: "character",
+          title: ch.name,
+          subtitle: [ch.clan || roleLabel(ch.role), ch.alias ? `«${ch.alias}»` : ""].filter(Boolean).join(" · "),
+          caption: ch.concept || "",
+          image_url: ch.portrait_url || "",
+        });
+        ctx.state.overview.chronicle = { ...ctx.state.overview.chronicle, ...up };
+        ctx.updateSpotlightPill();
+        ctx.showToast(`${ch.name} proyectado en /mesa.`, "success");
+      } catch (err) {
+        ctx.showToast(err.message, "error");
+      }
+    });
+  });
+
   container.querySelectorAll("[data-edit-char]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const ch = ctx.state.overview.characters.find((c) => c.id === Number(btn.dataset.editChar));
@@ -269,6 +290,7 @@ function renderCharCard(ch, edition, hideSecrets) {
         <div class="card-actions">
           <button class="btn btn-xs btn-gold" data-sheet-char="${ch.id}" title="Abrir hoja completa de atributos y habilidades">📋 Hoja</button>
           <button class="btn btn-xs btn-crimson" data-roll-char="${ch.id}" title="Abrir lanzador de dados con este personaje">⚄</button>
+          <button class="icon-btn" data-spot-char="${ch.id}" title="Proyectar personaje hablante en /mesa">📺</button>
           <button class="icon-btn" data-tpl-char="${ch.id}" title="Guardar como plantilla reutilizable">★</button>
           <button class="icon-btn" data-edit-char="${ch.id}" title="Editar">✎</button>
           <button class="icon-btn" data-del-char="${ch.id}" title="Eliminar">🗑</button>

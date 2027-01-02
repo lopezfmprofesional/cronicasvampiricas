@@ -518,3 +518,165 @@ export function printCharacterSheet(ch, edition = "V5", hideSecrets = true, chro
   win.document.close();
   return true;
 }
+
+export function printPlayerDossier(overview) {
+  if (!overview?.chronicle) return false;
+  const ch = overview.chronicle;
+  const ed = ch.edition || "V5";
+  const masqLabels = ["Tranquila", "Rumores", "Vigilancia", "Alerta", "Crisis", "Purga / Caza de Sangre"];
+  const attLabels = { "-2": "Hostil", "-1": "Desconfiado", "0": "Neutral", "1": "Favorable", "2": "Aliado" };
+
+  const pcs = (overview.characters || []).filter((c) => c.role === "pc" && !c.is_secret);
+  const npcs = (overview.characters || []).filter((c) => c.role !== "pc" && !c.is_secret);
+  const domains = (overview.domains || []).filter((d) => !d.is_secret);
+  const pins = (overview.map_pins || []).filter((p) => !p.is_secret);
+  const factions = (ch.factions || []).filter((f) => !f.is_secret);
+  const stories = (overview.stories || []).filter((st) => !st.is_secret);
+  const sessions = (overview.sessions || []).filter((s) => !s.is_secret);
+  const kps = (overview.key_points || []).filter((k) => !k.is_secret && k.visibility !== "Oculto");
+  const cot = ch.coterie && typeof ch.coterie === "object" ? ch.coterie : {};
+
+  const html = `<!doctype html><html lang="es"><head><meta charset="utf-8">
+    <title>Dossier para Jugadores — ${escapeHtml(ch.title)}</title>
+    <style>
+      @page { size: A4; margin: 14mm; }
+      * { box-sizing: border-box; }
+      body { font-family: Georgia, "Times New Roman", serif; color: #1a151b; background: #fff; margin: 0; padding: 18px; line-height: 1.45; font-size: 9.8pt; }
+      .print-bar { text-align: right; margin-bottom: 12px; }
+      .cover { text-align: center; border: 2px solid #4a0e17; padding: 26px 20px; margin-bottom: 20px; background: #fbf8f6; page-break-after: avoid; }
+      .cover h1 { margin: 6px 0; font-size: 22pt; color: #4a0e17; letter-spacing: 0.04em; text-transform: uppercase; }
+      .cover .meta { color: #5b4942; font-size: 9pt; text-transform: uppercase; letter-spacing: 0.1em; }
+      h2 { color: #4a0e17; border-bottom: 1.5px solid #4a0e17; padding-bottom: 3px; margin: 18px 0 10px; font-size: 13pt; text-transform: uppercase; letter-spacing: 0.06em; }
+      h3 { margin: 10px 0 4px; color: #3a2b20; font-size: 10.5pt; }
+      .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+      .box { border: 1px solid #d5c7c2; border-radius: 5px; padding: 8px 10px; break-inside: avoid; background: #fff; }
+      .box-head { display: flex; gap: 10px; align-items: center; margin-bottom: 4px; }
+      .portrait { width: 46px; height: 46px; border-radius: 50%; object-fit: cover; border: 1.5px solid #4a0e17; flex-shrink: 0; }
+      .tag { display: inline-block; font-size: 7.5pt; padding: 1px 6px; border: 1px solid #9d8b84; border-radius: 99px; margin-right: 4px; color: #4a0e17; background: #f8f3f0; }
+      .map-img { max-width: 100%; max-height: 300px; object-fit: contain; border: 1px solid #b7a8a1; display: block; margin: 6px auto; }
+      ul { margin: 4px 0 8px 18px; padding: 0; }
+      li { margin-bottom: 3px; }
+      @media print {
+        .print-bar { display: none; }
+        body { padding: 0; }
+        .page-break { page-break-before: always; }
+      }
+    </style></head><body>
+    <div class="print-bar"><button onclick="window.print()">🖨 Imprimir / Guardar PDF</button></div>
+
+    <div class="cover">
+      <div class="meta">${escapeHtml(editionLabel(ed))} · Dossier de Jugadores (Sin spoilers)</div>
+      <h1>${escapeHtml(ch.title)}</h1>
+      <div class="meta">${escapeHtml(ch.setting || "")}${ch.in_game_date ? ` · ${escapeHtml(ch.in_game_date)}` : ""} · Noche ${ch.night_count || 1}</div>
+      ${ch.synopsis ? `<p style="max-width:600px;margin:12px auto 0;font-style:italic">${escapeHtml(ch.synopsis)}</p>` : ""}
+      ${ch.tenets ? `<p style="max-width:600px;margin:10px auto 0;font-size:9pt"><strong>Principios / Leyes:</strong> ${escapeHtml(ch.tenets)}</p>` : ""}
+    </div>
+
+    ${(cot.name || cot.haven_name || pcs.length) ? `
+      <h2>La Coterie</h2>
+      ${(cot.name || cot.haven_name || cot.agreements) ? `
+        <div class="box" style="margin-bottom:10px;background:#fbf8f6">
+          <strong>${escapeHtml(cot.name || "Coterie")}</strong>${cot.coterie_type ? ` (${escapeHtml(cot.coterie_type)})` : ""}
+          ${cot.haven_name ? ` · <em>Refugio:</em> ${escapeHtml(cot.haven_name)}${cot.haven_location ? `, ${escapeHtml(cot.haven_location)}` : ""}` : ""}
+          ${cot.agreements ? `<div style="margin-top:4px;font-size:9pt">${escapeHtml(cot.agreements)}</div>` : ""}
+        </div>` : ""}
+      <div class="grid-2">
+        ${pcs.map((c) => `
+          <div class="box">
+            <div class="box-head">
+              ${c.portrait_url ? `<img src="${escapeHtml(c.portrait_url)}" class="portrait" alt="${escapeHtml(c.name)}" />` : ""}
+              <div>
+                <strong>${escapeHtml(c.name)}</strong>${c.alias ? ` «${escapeHtml(c.alias)}»` : ""}
+                <div><span class="tag">${escapeHtml(c.clan || "Sin clan")}</span>${c.sect ? `<span class="tag">${escapeHtml(c.sect)}</span>` : ""}</div>
+                ${c.player_name ? `<div style="font-size:8pt;color:#666">Jugador: ${escapeHtml(c.player_name)}</div>` : ""}
+              </div>
+            </div>
+            ${c.concept ? `<div style="font-size:8.6pt"><em>${escapeHtml(c.concept)}</em></div>` : ""}
+            ${c.touchstones ? `<div style="font-size:8.2pt;margin-top:3px"><strong>Piedras de Toque:</strong> ${escapeHtml(c.touchstones)}</div>` : ""}
+          </div>`).join("")}
+      </div>` : ""}
+
+    ${npcs.length ? `
+      <h2>Personajes Conocidos</h2>
+      <div class="grid-2">
+        ${npcs.map((c) => {
+          const title = normalizeTraits(c.traits, ed).court_title || "";
+          return `
+            <div class="box">
+              <div class="box-head">
+                ${c.portrait_url ? `<img src="${escapeHtml(c.portrait_url)}" class="portrait" alt="${escapeHtml(c.name)}" />` : ""}
+                <div>
+                  <strong>${escapeHtml(c.name)}</strong>${c.alias ? ` «${escapeHtml(c.alias)}»` : ""}
+                  <div>
+                    <span class="tag">${escapeHtml(c.clan || "Desconocido")}</span>
+                    ${c.sect ? `<span class="tag">${escapeHtml(c.sect)}</span>` : ""}
+                    ${title ? `<span class="tag">${escapeHtml(title)}</span>` : ""}
+                  </div>
+                </div>
+              </div>
+              ${c.concept ? `<div style="font-size:8.4pt">${escapeHtml(c.concept)}</div>` : ""}
+              ${c.notes ? `<div style="font-size:8pt;color:#444;margin-top:2px;white-space:pre-line">${escapeHtml(c.notes)}</div>` : ""}
+            </div>`;
+        }).join("")}
+      </div>` : ""}
+
+    <h2>Situación de la Ciudad y Facciones</h2>
+    <p><strong>${ed === "VDA20" ? "Silencio de la Sangre" : "Presión de la Mascarada"}:</strong> Nivel ${ch.masquerade_level ?? 1}/5 (${escapeHtml(masqLabels[ch.masquerade_level ?? 1] || "Rumores")})</p>
+    ${factions.length ? `
+      <ul>
+        ${factions.map((f) => `<li><strong>${escapeHtml(f.name)}</strong> — <span class="tag">${escapeHtml(attLabels[String(f.attitude ?? 0)] || "Neutral")}</span>${f.notes ? ` ${escapeHtml(f.notes)}` : ""}</li>`).join("")}
+      </ul>` : ""}
+
+    ${domains.length || ch.map_image_url ? `
+      <h2>Dominios y Mapa</h2>
+      ${ch.map_image_url ? `<img src="${escapeHtml(ch.map_image_url)}" class="map-img" alt="Mapa de la crónica" />` : ""}
+      ${pins.length ? `<div style="font-size:8.2pt;color:#555;text-align:center;margin-bottom:8px">Lugares marcados: ${pins.map((p) => `${escapeHtml(p.label)} (${escapeHtml(p.pin_type)})`).join(" · ")}</div>` : ""}
+      ${domains.length ? `
+        <div class="grid-2">
+          ${domains.map((d) => `
+            <div class="box">
+              <strong>${escapeHtml(d.name)}</strong> <span class="tag">${escapeHtml(d.domain_type)}</span>
+              <div style="font-size:8.2pt;color:#555">Control: ${escapeHtml(d.controller_name || "Libre")} · Caza Dif. ${d.hunting_difficulty} · ${escapeHtml(d.masquerade_status)}</div>
+              ${d.description ? `<div style="font-size:8.2pt;margin-top:3px">${escapeHtml(d.description)}</div>` : ""}
+            </div>`).join("")}
+        </div>` : ""}` : ""}
+
+    ${sessions.length ? `
+      <h2 class="page-break">Diario de Sesiones</h2>
+      ${sessions.slice().reverse().map((s) => {
+        const st = s.story_id ? stories.find((x) => x.id === s.story_id) : null;
+        return `
+          <div class="box" style="margin-bottom:8px">
+            <h3>${st ? `Partida ${st.story_number} · ` : ""}Sesión ${s.session_number}: ${escapeHtml(s.title)}</h3>
+            <div style="font-size:8pt;color:#666;margin-bottom:4px">
+              ${s.in_game_date ? `Fecha en juego: ${escapeHtml(s.in_game_date)}` : ""}
+              ${s.xp_awarded ? ` · +${s.xp_awarded} PX` : ""}
+            </div>
+            ${s.recap ? `<div style="font-size:8.8pt;white-space:pre-line">${escapeHtml(s.recap)}</div>` : ""}
+            ${s.highlights ? `<div style="font-size:8.4pt;margin-top:4px"><strong>Momentos clave:</strong> ${escapeHtml(s.highlights)}</div>` : ""}
+          </div>`;
+      }).join("")}` : ""}
+
+    ${kps.length ? `
+      <h2>Pistas Reveladas y Prestaciones Públicas</h2>
+      <ul>
+        ${kps.map((k) => `
+          <li>
+            <span class="tag">${escapeHtml(k.category)}</span>
+            <span class="tag">${escapeHtml(k.visibility)}</span>
+            <strong>${escapeHtml(k.title)}</strong>${k.description ? `: ${escapeHtml(k.description)}` : ""}
+            ${k.category === "Prestación" && (k.boon_debtor || k.boon_creditor) ? ` <em>(${escapeHtml(k.boon_debtor)} → ${escapeHtml(k.boon_creditor)}, ${escapeHtml(k.boon_status || "Pendiente")})</em>` : ""}
+          </li>`).join("")}
+      </ul>` : ""}
+
+    <footer style="margin-top:24px;text-align:center;font-size:7.6pt;color:#888;border-top:1px solid #d5c7c2;padding-top:6px">
+      Generado con Noctis Codex · Información secreta del Narrador filtrada automáticamente
+    </footer>
+  </body></html>`;
+
+  const win = window.open("", "_blank", "width=900,height=800");
+  if (!win) return false;
+  win.document.write(html);
+  win.document.close();
+  return true;
+}

@@ -27,6 +27,8 @@ import {
   slugFilename,
   printCharacterSheet,
 } from "../export_md.js";
+import { openBeastCheckModal } from "../beast_checks.js";
+import { openKeyPointModal } from "./keypoints.js";
 
 function renderDotTrack(category, name, value, max = 5) {
   let pips = "";
@@ -41,6 +43,7 @@ export function openCharacterSheetModal(ctx, characterId) {
   const edition = getEdition();
   let combo = []; // [{ name, value }]
   let advDraft = { kind: "Trasfondo", name: "", rating: 1, notes: "" };
+  let activeTab = "sheet"; // "sheet" | "history"
 
   const renderContent = () => {
     const ch = ctx.state.overview?.characters.find((c) => c.id === characterId);
@@ -182,6 +185,8 @@ export function openCharacterSheetModal(ctx, characterId) {
             </div>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn btn-sm" id="sheet-spotlight" title="Proyectar como personaje hablante en /mesa">📺 Proyectar</button>
+            <button type="button" class="btn btn-sm" id="sheet-beast" title="Tirar Frenesí, Rötschreck o Remordimiento">🔥 Bestia</button>
             <button type="button" class="btn btn-sm btn-gold" id="sheet-save-tpl" title="Guardar esta ficha como plantilla reutilizable">★ Plantilla</button>
             <button type="button" class="btn btn-sm" id="sheet-export-md" title="Descargar hoja en Markdown">📄 MD</button>
             <button type="button" class="btn btn-sm" id="sheet-print" title="Vista imprimible / PDF">🖨 Imprimir</button>
@@ -190,6 +195,12 @@ export function openCharacterSheetModal(ctx, characterId) {
           </div>
         </div>
 
+        <div class="dice-mode-tabs sheet-tabs" style="margin:8px 0 12px">
+          <button type="button" class="dice-tab ${activeTab === "sheet" ? "active" : ""}" data-sheet-tab="sheet">📋 Ficha y Rasgos</button>
+          <button type="button" class="dice-tab ${activeTab === "history" ? "active" : ""}" data-sheet-tab="history">📜 Historial y Apariciones</button>
+        </div>
+
+        ${activeTab === "history" ? renderHistoryTab(ch, ctx, edition) : `
         <!-- Combinador directo de tirada -->
         <div class="roll-composer">
           <div class="roll-composer-slots">
@@ -395,12 +406,98 @@ export function openCharacterSheetModal(ctx, characterId) {
                   <span class="mono text-crimson">${entry.cost > 0 ? `−${entry.cost}` : `+${Math.abs(entry.cost)}`} PX</span>
                 </div>`).join("")}
             </div>` : ""}
-        </div>
+        </div>`}
       </div>`;
 
     const bodyEl = document.getElementById("modal-body");
     bodyEl.innerHTML = html;
     bindEvents(bodyEl, ch, traits);
+  };
+
+  const renderHistoryTab = (ch, ctxObj, ed) => {
+    const ov = ctxObj.state.overview || {};
+    const hideSec = ctxObj.state.hideSecrets;
+    const scenes = (ov.scenes || []).filter(
+      (s) => (s.character_ids || []).includes(ch.id) && (!hideSec || !s.is_secret),
+    );
+    const kps = (ov.key_points || []).filter(
+      (k) => (k.character_ids || []).includes(ch.id) && (!hideSec || (!k.is_secret && k.visibility !== "Oculto")),
+    );
+    const charMap = new Map((ov.characters || []).map((c) => [c.id, c]));
+    const rels = (ov.relationships || []).filter(
+      (r) => (r.source_id === ch.id || r.target_id === ch.id) && (!hideSec || !r.is_secret),
+    );
+    const bonds = (ov.blood_bonds || []).filter(
+      (b) => (b.thrall_id === ch.id || b.regnant_id === ch.id) && (!hideSec || !b.is_secret),
+    );
+    const rolls = (ov.rolls || []).filter(
+      (r) => r.character_id === ch.id && (!hideSec || !r.is_secret),
+    ).slice(0, 8);
+    const hunts = (ov.hunt_logs || []).filter((h) => h.character_id === ch.id).slice(0, 6);
+
+    return `
+      <div class="grid-2" style="gap:12px">
+        <div class="sheet-section" style="margin:0">
+          <h3>❖ Escenas donde aparece (${scenes.length})</h3>
+          ${scenes.length ? `
+            <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">
+              ${scenes.map((sc) => `
+                <button type="button" class="hist-link-row" data-hist-scene="${sc.id}">
+                  <span><strong>${escapeHtml(sc.title)}</strong><div class="muted" style="font-size:0.75rem">Sesión ${sc.session_number} #${sc.scene_order || 1} · ${escapeHtml(sc.location || sc.scene_type)}</div></span>
+                  <span class="badge">${escapeHtml(sc.status)}</span>
+                </button>`).join("")}
+            </div>` : `<div class="muted" style="font-size:0.8rem;margin-top:6px">No aparece asignado a ninguna escena todavía.</div>`}
+        </div>
+
+        <div class="sheet-section" style="margin:0">
+          <h3>✦ Puntos clave y Prestaciones (${kps.length})</h3>
+          ${kps.length ? `
+            <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">
+              ${kps.map((k) => `
+                <button type="button" class="hist-link-row" data-hist-kp="${k.id}">
+                  <span><strong>${escapeHtml(k.title)}</strong><div class="muted" style="font-size:0.75rem">${escapeHtml(k.category)} · ${escapeHtml(k.visibility)}</div></span>
+                  <span class="badge badge-gold">${escapeHtml(k.importance)}</span>
+                </button>`).join("")}
+            </div>` : `<div class="muted" style="font-size:0.8rem;margin-top:6px">Sin puntos clave ni prestaciones vinculados.</div>`}
+        </div>
+
+        <div class="sheet-section" style="margin:0">
+          <h3>☍ Relaciones y Vínculos (${rels.length + bonds.length})</h3>
+          ${(rels.length || bonds.length) ? `
+            <ul style="margin:8px 0 0 16px;padding:0;font-size:0.82rem">
+              ${rels.map((r) => {
+                const other = charMap.get(r.source_id === ch.id ? r.target_id : r.source_id);
+                return `<li style="margin-bottom:4px"><strong>${escapeHtml(other?.name || "—")}</strong> — <span class="badge">${escapeHtml(r.rel_type)}</span>${r.label ? ` ${escapeHtml(r.label)}` : ""}</li>`;
+              }).join("")}
+              ${bonds.map((b) => {
+                const isThrall = b.thrall_id === ch.id;
+                const other = charMap.get(isThrall ? b.regnant_id : b.thrall_id);
+                return `<li style="margin-bottom:4px">${isThrall ? "Vinculado a" : "Regente de"} <strong>${escapeHtml(other?.name || "—")}</strong> <span class="badge badge-crimson">Nv.${b.bond_level}</span></li>`;
+              }).join("")}
+            </ul>` : `<div class="muted" style="font-size:0.8rem;margin-top:6px">Sin relaciones registradas.</div>`}
+        </div>
+
+        <div class="sheet-section" style="margin:0">
+          <h3>⚄ Últimas tiradas (${rolls.length})</h3>
+          ${rolls.length ? `
+            <div style="display:flex;flex-direction:column;gap:5px;margin-top:8px;font-size:0.79rem">
+              ${rolls.map((rl) => `
+                <div style="display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid var(--border)">
+                  <span>${escapeHtml(rl.label || rl.mode)}</span>
+                  <span class="badge ${rl.result?.is_success ? "badge-emerald" : "badge-crimson"}">${escapeHtml(rl.result?.outcome_label || "—")} (${rl.result?.successes ?? 0})</span>
+                </div>`).join("")}
+            </div>` : `<div class="muted" style="font-size:0.8rem;margin-top:6px">Sin tiradas registradas.</div>`}
+          ${hunts.length ? `
+            <h3 style="margin-top:12px">🩸 Cazas recientes (${hunts.length})</h3>
+            <div style="display:flex;flex-direction:column;gap:4px;margin-top:6px;font-size:0.78rem">
+              ${hunts.map((h) => `
+                <div style="display:flex;justify-content:space-between;gap:6px;padding:3px 0;border-bottom:1px solid var(--border)">
+                  <span>${escapeHtml(h.domain_name || h.method || "Caza")}${h.resonance ? ` · ${escapeHtml(h.resonance)}` : ""}</span>
+                  <span class="badge ${h.success ? "badge-emerald" : "badge-crimson"}">${h.success ? "Éxito" : "Fallo"}</span>
+                </div>`).join("")}
+            </div>` : ""}
+        </div>
+      </div>`;
   };
 
   const updateLocalChar = (updated) => {
@@ -409,6 +506,52 @@ export function openCharacterSheetModal(ctx, characterId) {
   };
 
   const bindEvents = (root, ch, traits) => {
+    // Pestañas Ficha / Historial
+    root.querySelectorAll("[data-sheet-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeTab = btn.dataset.sheetTab;
+        renderContent();
+      });
+    });
+
+    // Proyectar personaje hablante en /mesa
+    root.querySelector("#sheet-spotlight")?.addEventListener("click", async () => {
+      try {
+        const up = await ctx.api.patchSpotlight(ctx.state.activeChronicleId, {
+          kind: "character",
+          title: ch.name,
+          subtitle: [ch.clan || roleLabel(ch.role), ch.alias ? `«${ch.alias}»` : ""].filter(Boolean).join(" · "),
+          caption: ch.concept || "",
+          image_url: ch.portrait_url || "",
+        });
+        ctx.state.overview.chronicle = { ...ctx.state.overview.chronicle, ...up };
+        ctx.updateSpotlightPill();
+        ctx.showToast(`${ch.name} proyectado en /mesa.`, "success");
+      } catch (err) {
+        ctx.showToast(err.message, "error");
+      }
+    });
+
+    // Asistente de Bestia (Frenesí / Rötschreck / Remordimiento)
+    root.querySelector("#sheet-beast")?.addEventListener("click", () => {
+      openBeastCheckModal(ctx, { characterId: String(ch.id) });
+    });
+
+    // Enlaces del historial
+    root.querySelectorAll("[data-hist-scene]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const sid = Number(btn.dataset.histScene);
+        ctx.closeModal();
+        ctx.openLiveScene(sid);
+      });
+    });
+    root.querySelectorAll("[data-hist-kp]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const kp = ctx.state.overview.key_points.find((k) => k.id === Number(btn.dataset.histKp));
+        if (kp) openKeyPointModal(ctx, kp);
+      });
+    });
+
     // Guardar como plantilla reutilizable
     root.querySelector("#sheet-save-tpl")?.addEventListener("click", () => saveCharacterAsTemplate(ctx, ch));
 

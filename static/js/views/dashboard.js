@@ -20,6 +20,8 @@ import {
 } from "../utils.js";
 import { openCharacterSheetModal } from "./sheet.js";
 import { openHuntingModal } from "../hunting.js";
+import { openBeastCheckModal } from "../beast_checks.js";
+import { printPlayerDossier } from "../export_md.js";
 
 export function renderDashboard(container, ctx) {
   const { chronicle } = ctx.state.overview;
@@ -111,8 +113,11 @@ export function renderDashboard(container, ctx) {
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
           <button class="btn btn-sm btn-crimson" data-open-dice="1">⚄ Lanzar dados</button>
           <button class="btn btn-sm btn-gold" data-open-hunt="1">🩸 Cazar</button>
-          <button class="btn btn-sm" data-go="scenes">❖ Partidas y Sesiones</button>
-          <button class="btn btn-sm" data-go="relations">☍ Mapa de relaciones</button>
+          <button class="btn btn-sm" data-open-beast="1">🔥 Bestia</button>
+          <button class="btn btn-sm" data-go="live_scene">🎬 Director</button>
+          <button class="btn btn-sm" data-go="scenes">❖ Partidas</button>
+          <button class="btn btn-sm" data-go="scene_map">🗺 Mapa Escenas</button>
+          <button class="btn btn-sm" data-dossier-pj="1" title="Dossier imprimible / PDF sin secretos">📕 Dossier PJ</button>
         </div>
       </div>
       <div>
@@ -141,7 +146,10 @@ export function renderDashboard(container, ctx) {
         <section class="card card-gold">
           <div class="card-header">
             <h2>Escena en foco</h2>
-            <button class="btn btn-xs" data-go="scenes">Ver todas →</button>
+            <div style="display:flex;gap:5px">
+              ${activeScene ? `<button class="btn btn-xs btn-gold" data-dash-live="${activeScene.id}">🎬 Dirigir</button>` : ""}
+              <button class="btn btn-xs" data-go="scenes">Ver todas →</button>
+            </div>
           </div>
           ${activeScene ? `
             <div class="badges" style="margin-bottom:6px">
@@ -190,6 +198,7 @@ export function renderDashboard(container, ctx) {
       </section>
     </div>
 
+    ${renderFactionsCard(chronicle, edition, ctx.state.hideSecrets)}
     ${renderCoterieCard(chronicle, edition)}
   `;
 
@@ -198,7 +207,89 @@ export function renderDashboard(container, ctx) {
   });
   container.querySelector("[data-open-dice]")?.addEventListener("click", () => ctx.openDiceDrawer());
   container.querySelector("[data-open-hunt]")?.addEventListener("click", () => openHuntingModal(ctx));
+  container.querySelector("[data-open-beast]")?.addEventListener("click", () => openBeastCheckModal(ctx));
+  container.querySelector("[data-dossier-pj]")?.addEventListener("click", () => {
+    const ok = printPlayerDossier(ctx.state.overview);
+    if (!ok) ctx.showToast("El navegador bloqueó la ventana de impresión.", "error");
+  });
+  container.querySelector("[data-dash-live]")?.addEventListener("click", (e) => {
+    ctx.openLiveScene(Number(e.currentTarget.dataset.dashLive));
+  });
   container.querySelector("#btn-edit-coterie")?.addEventListener("click", () => openCoterieModal(ctx));
+
+  // Termómetro Mascarada / Silencio de la Sangre y Facciones
+  container.querySelectorAll("[data-masq-lvl]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const lvl = Number(btn.dataset.masqLvl);
+      try {
+        const up = await ctx.api.patchFactions(chronicle.id, { masquerade_level: lvl });
+        ctx.state.overview.chronicle = { ...ctx.state.overview.chronicle, ...up };
+        renderDashboard(container, ctx);
+        ctx.showToast(`${edition === "VDA20" ? "Silencio de la Sangre" : "Presión de la Mascarada"}: ${lvl}/5`, "success");
+      } catch (err) {
+        ctx.showToast(err.message, "error");
+      }
+    });
+  });
+  container.querySelector("#btn-seed-factions")?.addEventListener("click", async () => {
+    const presets = edition === "VDA20"
+      ? ["Altos Clanes", "Bajos Clanes", "Iglesia / Inquisición", "Nobleza Mortal", "Herejía Cainita"]
+      : ["Camarilla", "Anarquistas", "Sabbat", "Segunda Inquisición", "Policía / Prensa"];
+    const cur = Array.isArray(chronicle.factions) ? [...chronicle.factions] : [];
+    const existingNames = new Set(cur.map((f) => String(f.name || "").toLowerCase()));
+    presets.forEach((nm, i) => {
+      if (!existingNames.has(nm.toLowerCase())) {
+        cur.push({ id: `fac-${Date.now()}-${i}`, name: nm, attitude: 0, notes: "", is_secret: false });
+      }
+    });
+    try {
+      const up = await ctx.api.patchFactions(chronicle.id, { factions: cur });
+      ctx.state.overview.chronicle = { ...ctx.state.overview.chronicle, ...up };
+      renderDashboard(container, ctx);
+      ctx.showToast("Facciones típicas añadidas.", "success");
+    } catch (err) {
+      ctx.showToast(err.message, "error");
+    }
+  });
+  container.querySelector("#btn-add-faction")?.addEventListener("click", async () => {
+    const nm = prompt("Nombre de la facción o clan:");
+    if (!nm || !nm.trim()) return;
+    const next = [...(chronicle.factions || []), { id: `fac-${Date.now()}`, name: nm.trim(), attitude: 0, notes: "", is_secret: false }];
+    try {
+      const up = await ctx.api.patchFactions(chronicle.id, { factions: next });
+      ctx.state.overview.chronicle = { ...ctx.state.overview.chronicle, ...up };
+      renderDashboard(container, ctx);
+    } catch (err) {
+      ctx.showToast(err.message, "error");
+    }
+  });
+  container.querySelectorAll("[data-fac-att]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const idx = Number(btn.dataset.facIdx);
+      const att = Number(btn.dataset.facAtt);
+      const next = (chronicle.factions || []).map((f, i) => (i === idx ? { ...f, attitude: att } : f));
+      try {
+        const up = await ctx.api.patchFactions(chronicle.id, { factions: next });
+        ctx.state.overview.chronicle = { ...ctx.state.overview.chronicle, ...up };
+        renderDashboard(container, ctx);
+      } catch (err) {
+        ctx.showToast(err.message, "error");
+      }
+    });
+  });
+  container.querySelectorAll("[data-fac-del]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const idx = Number(btn.dataset.facDel);
+      const next = (chronicle.factions || []).filter((_, i) => i !== idx);
+      try {
+        const up = await ctx.api.patchFactions(chronicle.id, { factions: next });
+        ctx.state.overview.chronicle = { ...ctx.state.overview.chronicle, ...up };
+        renderDashboard(container, ctx);
+      } catch (err) {
+        ctx.showToast(err.message, "error");
+      }
+    });
+  });
   container.querySelectorAll("[data-dash-sheet]").forEach((btn) => {
     btn.addEventListener("click", () => openCharacterSheetModal(ctx, Number(btn.dataset.dashSheet)));
   });
@@ -215,6 +306,63 @@ export function renderDashboard(container, ctx) {
       });
     });
   });
+}
+
+function renderFactionsCard(chronicle, edition, hideSecrets) {
+  const masqLevel = Math.max(0, Math.min(5, Number(chronicle.masquerade_level ?? 1)));
+  const levels = [
+    { v: 0, label: "Tranquila", desc: "Sin sospechas mortales." },
+    { v: 1, label: "Rumores", desc: "Susurros aislados en prensa local o redes." },
+    { v: 2, label: "Vigilancia", desc: "Investigadores o curiosos observan dominios." },
+    { v: 3, label: "Alerta", desc: "Redadas puntuales; la corte exige explicaciones." },
+    { v: 4, label: "Crisis", desc: "Caza activa de autoridades / Inquisición." },
+    { v: 5, label: "Purga", desc: "Caza de Sangre / exposición total." },
+  ];
+  const attOpts = [
+    { v: -2, label: "Hostil" },
+    { v: -1, label: "Recelo" },
+    { v: 0, label: "Neutral" },
+    { v: 1, label: "Favor." },
+    { v: 2, label: "Aliado" },
+  ];
+  const facs = (Array.isArray(chronicle.factions) ? chronicle.factions : [])
+    .map((f, idx) => ({ ...f, _idx: idx }))
+    .filter((f) => !hideSecrets || !f.is_secret);
+
+  return `
+    <section class="card" style="margin-top:18px">
+      <div class="card-header" style="flex-wrap:wrap;gap:8px">
+        <h2>⚖ ${edition === "VDA20" ? "Silencio de la Sangre y Facciones" : "Termómetro de la Mascarada y Facciones"}</h2>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button type="button" class="btn btn-xs btn-ghost" id="btn-seed-factions">⚡ Cargar típicas</button>
+          <button type="button" class="btn btn-xs btn-gold" id="btn-add-faction">+ Facción</button>
+        </div>
+      </div>
+
+      <div class="masquerade-meter">
+        ${levels.map((lv) => `
+          <button type="button" class="masq-step ${masqLevel === lv.v ? "active" : ""} lvl-${lv.v}" data-masq-lvl="${lv.v}" title="${escapeHtml(lv.desc)}">
+            <span class="mono">${lv.v}</span>
+            <span>${escapeHtml(lv.label)}</span>
+          </button>`).join("")}
+      </div>
+      <div class="muted" style="font-size:0.78rem;margin:6px 0 12px">
+        Estado actual (${masqLevel}/5): <strong>${escapeHtml(levels[masqLevel].desc)}</strong>
+      </div>
+
+      ${facs.length ? `
+        <div class="factions-list">
+          ${facs.map((f) => `
+            <div class="faction-row">
+              <strong style="min-width:130px;font-size:0.86rem">${escapeHtml(f.name)}</strong>
+              <div class="attitude-group">
+                ${attOpts.map((a) => `
+                  <button type="button" class="attitude-pill ${(Number(f.attitude) || 0) === a.v ? "active" : ""} att-${a.v}" data-fac-idx="${f._idx}" data-fac-att="${a.v}">${escapeHtml(a.label)}</button>`).join("")}
+              </div>
+              <button type="button" class="icon-btn" data-fac-del="${f._idx}" style="width:24px;height:24px;font-size:0.72rem" title="Eliminar">✕</button>
+            </div>`).join("")}
+        </div>` : `<div class="muted" style="font-size:0.8rem">Pulsa «Cargar típicas» o «+ Facción» para seguir la reputación de la coterie ante los clanes y cortes.</div>`}
+    </section>`;
 }
 
 function renderCoterieCard(chronicle, edition) {

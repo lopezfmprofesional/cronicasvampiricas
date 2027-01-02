@@ -9,6 +9,7 @@ import {
   slugClass,
   statusBadgeClass,
   renderWikiLinksHtml,
+  readImageAsDataUrl,
 } from "../utils.js";
 import { openCharacterSheetModal } from "./sheet.js";
 import { openSessionModal } from "./sessions.js";
@@ -19,6 +20,7 @@ import {
   exportSessionMarkdown,
   exportChronicleMarkdown,
   printMarkdownPreview,
+  printPlayerDossier,
 } from "../export_md.js";
 import { exportSceneMarkdown, exportScenesMarkdown, openImportScenesMdModal } from "../md_io.js";
 
@@ -274,6 +276,7 @@ export function renderScenesView(container, ctx) {
         <button class="btn btn-sm" id="btn-open-scene-map" title="Ver diagrama de flujo no lineal de escenas">🗺 Mapa de Escenas</button>
         <button class="btn btn-sm" id="btn-export-scenes-md" title="Exportar escenas visibles a Markdown">📤 Escenas MD</button>
         <button class="btn btn-sm" id="btn-import-scenes-md" title="Importar escenas desde archivo o plantilla Markdown">📥 Importar Escenas MD</button>
+        <button class="btn btn-sm" id="btn-dossier-pj" title="Generar dossier PDF para jugadores (sin secretos)">📕 Dossier PJ</button>
         <button class="btn btn-sm" id="btn-export-chron-md" title="Exportar resumen completo en Markdown">📄 Crónica MD</button>
         <button class="btn btn-sm" id="btn-print-chron" title="Vista imprimible / PDF">🖨 Imprimir</button>
         <button class="btn btn-crimson" id="btn-new-story">+ Nueva partida</button>
@@ -338,10 +341,15 @@ export function renderScenesView(container, ctx) {
       ctx.showToast("No hay escenas visibles para exportar.", "error");
       return;
     }
-    const md = exportScenesMarkdown(scenesToExport, charMap, ctx.state.hideSecrets);
+    const md = exportScenesMarkdown(scenesToExport, charMap, ctx.state.hideSecrets, ctx.state.overview?.scene_links || []);
     const chronSlug = slugFilename(ctx.state.overview?.chronicle?.title, "cronica");
     downloadTextFile(`escenas-${chronSlug}.md`, md);
     ctx.showToast(`${scenesToExport.length} escena(s) exportada(s) a Markdown.`, "success");
+  });
+
+  container.querySelector("#btn-dossier-pj")?.addEventListener("click", () => {
+    const ok = printPlayerDossier(ctx.state.overview);
+    if (!ok) ctx.showToast("El navegador bloqueó la ventana de impresión.", "error");
   });
 
   container.querySelector("#btn-import-scenes-md")?.addEventListener("click", () => {
@@ -517,11 +525,38 @@ export function renderScenesView(container, ctx) {
   });
 
   // Acciones de Escena (scenes)
+  container.querySelectorAll("[data-live-scene]").forEach((btn) => {
+    btn.addEventListener("click", () => ctx.openLiveScene(Number(btn.dataset.liveScene)));
+  });
+  container.querySelectorAll("[data-spot-scene]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const sc = ctx.state.overview.scenes.find((s) => s.id === Number(btn.dataset.spotScene));
+      if (!sc) return;
+      try {
+        const up = await ctx.api.patchSpotlight(ctx.state.activeChronicleId, {
+          kind: "scene",
+          title: sc.title,
+          subtitle: sc.location || `Sesión ${sc.session_number}`,
+          caption: sc.mood_sensory || "",
+          image_url: sc.image_url || "",
+        });
+        ctx.state.overview.chronicle = { ...ctx.state.overview.chronicle, ...up };
+        ctx.updateSpotlightPill();
+        ctx.showToast(`Escena «${sc.title}» proyectada en /mesa.`, "success");
+      } catch (err) {
+        ctx.showToast(err.message, "error");
+      }
+    });
+  });
   container.querySelectorAll("[data-export-scene-md]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const sc = ctx.state.overview.scenes.find((s) => s.id === Number(btn.dataset.exportSceneMd));
       if (!sc) return;
-      const md = exportSceneMarkdown(sc, charMap, ctx.state.hideSecrets);
+      const allMap = new Map((ctx.state.overview.scenes || []).map((s) => [s.id, s]));
+      const md = exportSceneMarkdown(sc, charMap, ctx.state.hideSecrets, {
+        sceneLinks: ctx.state.overview.scene_links || [],
+        sceneMap: allMap,
+      });
       downloadTextFile(`escena-${sc.scene_order || 1}-${slugFilename(sc.title)}.md`, md);
       ctx.showToast(`Escena «${sc.title}» exportada a Markdown.`, "success");
     });
@@ -755,6 +790,8 @@ function renderSceneCard(sc, charMap, hideSecrets, reorder = null, linkedKps = [
             ${SCENE_STATUSES.map((st) => `<option value="${st}" ${sc.status === st ? "selected" : ""}>${st}</option>`).join("")}
           </select>
           <button class="btn btn-xs btn-crimson" data-roll-scene="${sc.id}" title="Tirar para esta escena">⚄</button>
+          <button class="icon-btn" data-live-scene="${sc.id}" title="Abrir en Director de Escena en vivo">🎬</button>
+          <button class="icon-btn" data-spot-scene="${sc.id}" title="Proyectar escena en /mesa">📺</button>
           <button class="icon-btn" data-export-scene-md="${sc.id}" title="Exportar esta escena a Markdown">📄</button>
           <button class="icon-btn" data-edit-scene="${sc.id}" title="Editar">✎</button>
           <button class="icon-btn" data-del-scene="${sc.id}" title="Eliminar">🗑</button>
@@ -815,6 +852,7 @@ export function openSceneModal(ctx, existing = null, defaultSessionId = null) {
   const selectedSessionId = sc.session_id ?? (defaultSess ? defaultSess.id : "");
   const chars = getCharacters({ includeHidden: true });
   const selectedSet = new Set(sc.character_ids || []);
+  let imageUrl = sc.image_url || "";
 
   ctx.openModal(
     isEdit ? `Editar escena: ${sc.title}` : "Nueva escena",
@@ -854,6 +892,12 @@ export function openSceneModal(ctx, existing = null, defaultSessionId = null) {
       <div class="field form-full">
         <label for="s-loc">Localización</label>
         <input id="s-loc" value="${escapeHtml(sc.location)}" placeholder="Ej: Elíseo, club nocturno, alcantarillas..." />
+      </div>
+      <div class="field form-full" style="flex-direction:row;align-items:center;gap:10px;flex-wrap:wrap">
+        <div id="sc-img-preview">${imageUrl ? `<img src="${escapeHtml(imageUrl)}" alt="Escena" style="width:96px;height:54px;object-fit:cover;border-radius:6px;border:1px solid var(--border-gold)" />` : `<span class="muted" style="font-size:0.78rem">Sin imagen ambiental</span>`}</div>
+        <button type="button" class="btn btn-xs" id="btn-sc-upload-img">🖼 Subir imagen para /mesa</button>
+        <button type="button" class="btn btn-xs btn-ghost ${imageUrl ? "" : "hidden"}" id="btn-sc-clear-img">Quitar</button>
+        <input type="file" id="s-img-file" accept="image/*" hidden />
       </div>
       <div class="field form-full">
         <label for="s-mood">Ambiente sensorial (para leer en voz alta)</label>
@@ -902,6 +946,31 @@ export function openSceneModal(ctx, existing = null, defaultSessionId = null) {
     </form>`,
     {
       onMount: (root) => {
+        const imgFile = root.querySelector("#s-img-file");
+        const imgPrev = root.querySelector("#sc-img-preview");
+        const imgClear = root.querySelector("#btn-sc-clear-img");
+        root.querySelector("#btn-sc-upload-img")?.addEventListener("click", () => imgFile.click());
+        imgFile?.addEventListener("change", async () => {
+          const file = imgFile.files?.[0];
+          if (!file) return;
+          try {
+            const dataUrl = await readImageAsDataUrl(file);
+            const up = await ctx.api.uploadImage(file.name, dataUrl);
+            imageUrl = up.url;
+            imgPrev.innerHTML = `<img src="${escapeHtml(imageUrl)}" alt="Escena" style="width:96px;height:54px;object-fit:cover;border-radius:6px;border:1px solid var(--border-gold)" />`;
+            imgClear.classList.remove("hidden");
+            ctx.showToast("Imagen ambiental cargada.", "success");
+          } catch (err) {
+            ctx.showToast(err.message, "error");
+          } finally {
+            imgFile.value = "";
+          }
+        });
+        imgClear?.addEventListener("click", () => {
+          imageUrl = "";
+          imgPrev.innerHTML = `<span class="muted" style="font-size:0.78rem">Sin imagen ambiental</span>`;
+          imgClear.classList.add("hidden");
+        });
         root.querySelector("#btn-cancel-sc").addEventListener("click", ctx.closeModal);
         root.querySelector("#scene-form").addEventListener("submit", async (e) => {
           e.preventDefault();
@@ -925,6 +994,7 @@ export function openSceneModal(ctx, existing = null, defaultSessionId = null) {
             summary: root.querySelector("#s-sum").value.trim(),
             resolution: root.querySelector("#s-res").value.trim(),
             character_ids: charIds,
+            image_url: imageUrl,
             is_secret: root.querySelector("#s-secret").checked,
             secret_notes: root.querySelector("#s-snotes").value.trim(),
           };

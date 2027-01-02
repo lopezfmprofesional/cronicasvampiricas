@@ -18,6 +18,9 @@ import {
 } from "./utils.js";
 import { openGeneratorModal } from "./generators.js";
 import { openHuntingModal } from "./hunting.js";
+import { openBeastCheckModal } from "./beast_checks.js";
+import { openCommandPalette, closeCommandPalette, isCommandPaletteOpen } from "./command_palette.js";
+import { renderLiveSceneView, setLiveSceneId } from "./views/live_scene.js";
 import { openKeyPointModal } from "./views/keypoints.js";
 import { openCharacterModal } from "./views/characters.js";
 import { renderDashboard } from "./views/dashboard.js";
@@ -191,6 +194,7 @@ export async function selectChronicle(chronicleId) {
   if (state.diceDrawerOpen) refreshDiceDrawer();
   syncScratchpadFromState();
   updateTimerButton();
+  updateSpotlightPill();
   connectNarratorStream(state.activeChronicleId);
 }
 
@@ -842,6 +846,9 @@ export function renderActiveView() {
     case "scene_map":
       renderSceneMapView(container, ctx);
       break;
+    case "live_scene":
+      renderLiveSceneView(container, ctx);
+      break;
     case "timeline":
       renderTimelineView(container, ctx);
       break;
@@ -1202,6 +1209,12 @@ export const ctx = {
   renderActiveView,
   openChronicleModal,
   updateBadges,
+  updateNightClock: renderNightClockPill,
+  updateSpotlightPill,
+  openLiveScene: (sceneId) => {
+    setLiveSceneId(sceneId);
+    navigate("live_scene");
+  },
 };
 
 // ---------------------------------------------------------------------------
@@ -1295,6 +1308,19 @@ function bindGlobalEvents() {
   document.getElementById("btn-toggle-audio").addEventListener("click", () => toggleAudioBar(ctx));
   document.getElementById("btn-quick-whisper").addEventListener("click", () => openQuickWhisperModal(ctx));
   document.getElementById("btn-open-hunting")?.addEventListener("click", () => openHuntingModal(ctx));
+  document.getElementById("btn-open-beast")?.addEventListener("click", () => openBeastCheckModal(ctx));
+  document.getElementById("btn-open-cmd-palette")?.addEventListener("click", () => openCommandPalette(ctx));
+  document.getElementById("btn-clear-spotlight")?.addEventListener("click", async () => {
+    if (!state.activeChronicleId) return;
+    try {
+      const up = await api.patchSpotlight(state.activeChronicleId, { action: "clear" });
+      state.overview.chronicle = { ...state.overview.chronicle, ...up };
+      updateSpotlightPill();
+      showToast("Proyección retirada de /mesa.", "info");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
   document.getElementById("btn-open-timer")?.addEventListener("click", openTimerModal);
   document.getElementById("btn-toggle-scratchpad")?.addEventListener("click", toggleScratchpad);
   document.getElementById("btn-close-scratchpad")?.addEventListener("click", () => toggleScratchpad(false));
@@ -1436,13 +1462,17 @@ function bindGlobalEvents() {
   document.getElementById("modal-close").addEventListener("click", requestCloseModal);
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
+      if (isCommandPaletteOpen()) {
+        closeCommandPalette();
+        return;
+      }
       requestCloseModal();
       document.getElementById("search-results").classList.add("hidden");
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
-      document.getElementById("global-search").focus();
+      openCommandPalette(ctx);
       return;
     }
     const tag = (e.target?.tagName || "").toLowerCase();
@@ -1461,6 +1491,8 @@ function bindGlobalEvents() {
       openGeneratorModal(ctx);
     } else if (key === "h") {
       openHuntingModal(ctx);
+    } else if (key === "f") {
+      openBeastCheckModal(ctx);
     } else if (key === "n") {
       toggleScratchpad();
     } else if (key === "m") {
@@ -1470,9 +1502,10 @@ function bindGlobalEvents() {
     } else if (e.key === "?") {
       openModal("Atajos de teclado en mesa", `
         <div class="shortcuts-grid">
-          <div><kbd>Ctrl</kbd> + <kbd>K</kbd></div><div>Buscar PJ, PNJ, escena o pista</div>
+          <div><kbd>Ctrl</kbd> + <kbd>K</kbd></div><div>Abrir Paleta rápida de comandos</div>
           <div><kbd>D</kbd></div><div>Abrir / cerrar cajón de dados</div>
           <div><kbd>H</kbd></div><div>Abrir Caza y Resonancia</div>
+          <div><kbd>F</kbd></div><div>Abrir Frenesí / Rötschreck / Remordimiento</div>
           <div><kbd>N</kbd></div><div>Abrir / cerrar Bloc de notas rápido</div>
           <div><kbd>G</kbd></div><div>Abrir Generador de improvisación</div>
           <div><kbd>M</kbd></div><div>Abrir / cerrar Mesa de sonido ambiental</div>
@@ -1519,6 +1552,18 @@ function toggleScratchpad(force = null) {
   if (open) {
     syncScratchpadFromState();
     document.getElementById("scratchpad-textarea")?.focus();
+  }
+}
+
+function updateSpotlightPill() {
+  const pill = document.getElementById("btn-clear-spotlight");
+  if (!pill) return;
+  const spot = state.overview?.chronicle?.spotlight;
+  const active = Boolean(spot && spot.active);
+  pill.classList.toggle("hidden", !active);
+  if (active) {
+    pill.textContent = `📺 ${String(spot.title || "En /mesa").slice(0, 18)} ✕`;
+    pill.title = `Proyectando «${spot.title || ""}» en /mesa · clic para retirar`;
   }
 }
 

@@ -222,6 +222,9 @@ class TestDatabaseAndAPI(unittest.TestCase):
             "/js/hunting.js",
             "/js/md_io.js",
             "/js/views/scene_map.js",
+            "/js/beast_checks.js",
+            "/js/command_palette.js",
+            "/js/views/live_scene.js",
         ]:
             st, h, content = self._req("GET", asset)
             self.assertEqual(st, 200, f"Fallo cargando {asset}")
@@ -432,6 +435,138 @@ class TestDatabaseAndAPI(unittest.TestCase):
             self.assertEqual(ov_mig["scenes"][0]["graph_x"], 0.0)
             self.assertEqual(ov_mig["scenes"][0]["graph_y"], 0.0)
             self.assertEqual(ov_mig["scene_links"], [])
+
+    def test_spotlight_factions_hunts_and_scene_image(self):
+        import sqlite3
+
+        st, _, ch = self._req("POST", "/api/chronicles", {"title": "Spotlight Test", "edition": "V5"})
+        self.assertEqual(st, 201)
+        cid = ch["id"]
+
+        st, _, pc = self._req("POST", f"/api/chronicles/{cid}/characters", {"role": "pc", "name": "Irene"})
+        st2, _, dom = self._req("POST", f"/api/chronicles/{cid}/domains", {"name": "Lavapiés", "hunting_difficulty": 3})
+        st3, _, sc = self._req("POST", f"/api/chronicles/{cid}/scenes", {
+            "title": "La capilla", "image_url": "/uploads/capilla.png",
+        })
+        self.assertEqual((st, st2, st3), (201, 201, 201))
+        self.assertEqual(sc["image_url"], "/uploads/capilla.png")
+
+        # Spotlight proyectar y limpiar + visibilidad en /api/public/.../table
+        st, _, sp = self._req("PATCH", f"/api/chronicles/{cid}/spotlight", {
+            "kind": "scene", "title": "La capilla", "subtitle": "Centro", "image_url": "/uploads/capilla.png",
+        })
+        self.assertEqual(st, 200)
+        self.assertTrue(sp["spotlight"]["active"])
+
+        # Facciones + Mascarada (1 pública, 1 secreta)
+        st, _, fac = self._req("PATCH", f"/api/chronicles/{cid}/factions", {
+            "masquerade_level": 3,
+            "factions": [
+                {"name": "Camarilla", "attitude": 1, "is_secret": False},
+                {"name": "Inquisición Interna", "attitude": -2, "is_secret": True},
+            ],
+        })
+        self.assertEqual(st, 200)
+        self.assertEqual(fac["masquerade_level"], 3)
+        self.assertEqual(len(fac["factions"]), 2)
+
+        st, _, pub = self._req("GET", f"/api/public/chronicles/{cid}/table")
+        self.assertEqual(st, 200)
+        self.assertTrue(pub["chronicle"]["spotlight"]["active"])
+        self.assertEqual(pub["chronicle"]["masquerade_level"], 3)
+        self.assertEqual(len(pub["chronicle"]["factions"]), 1)
+        self.assertEqual(pub["chronicle"]["factions"][0]["name"], "Camarilla")
+
+        st, _, cleared = self._req("PATCH", f"/api/chronicles/{cid}/spotlight", {"action": "clear"})
+        self.assertEqual(st, 200)
+        self.assertEqual(cleared["spotlight"], {})
+
+        # Registro de caza
+        st, _, hl = self._req("POST", f"/api/chronicles/{cid}/hunts", {
+            "character_id": pc["id"],
+            "domain_id": dom["id"],
+            "method": "Sirena",
+            "prey": "Camarero",
+            "resonance": "Sanguínea",
+            "intensity": "Intensa (+1 dado)",
+            "blood_delta": -1,
+            "success": True,
+        })
+        self.assertEqual(st, 201)
+        self.assertEqual(hl["character_name"], "Irene")
+        self.assertEqual(hl["domain_name"], "Lavapiés")
+
+        # Export / Import conserva facciones, mascarada, image_url y remapea hunt_logs
+        st, _, bundle = self._req("GET", f"/api/chronicles/{cid}/export")
+        self.assertEqual(st, 200)
+        st, _, imp = self._req("POST", "/api/chronicles/import", bundle)
+        self.assertEqual(st, 201)
+        st, _, imp_ov = self._req("GET", f"/api/chronicles/{imp['id']}/overview")
+        self.assertEqual(imp_ov["chronicle"]["masquerade_level"], 3)
+        self.assertEqual(len(imp_ov["chronicle"]["factions"]), 2)
+        self.assertEqual(imp_ov["scenes"][0]["image_url"], "/uploads/capilla.png")
+        self.assertEqual(len(imp_ov["hunt_logs"]), 1)
+        self.assertEqual(imp_ov["hunt_logs"][0]["character_id"], imp_ov["characters"][0]["id"])
+        self.assertEqual(imp_ov["hunt_logs"][0]["domain_id"], imp_ov["domains"][0]["id"])
+
+        # Borrar caza
+        st, _, _ = self._req("DELETE", f"/api/hunts/{hl['id']}")
+        self.assertEqual(st, 200)
+        st, _, ov_after = self._req("GET", f"/api/chronicles/{cid}/overview")
+        self.assertEqual(len(ov_after["hunt_logs"]), 0)
+
+        # Migración legacy sin nuevas columnas ni tabla hunt_logs
+        with tempfile.TemporaryDirectory() as mig_dir:
+            mig_db = Path(mig_dir) / "legacy_all9.db"
+            conn = sqlite3.connect(str(mig_db))
+            conn.executescript(
+                """
+                CREATE TABLE chronicles (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    edition TEXT NOT NULL CHECK (edition IN ('V5', 'V20', 'VDA20')),
+                    setting TEXT NOT NULL DEFAULT '',
+                    synopsis TEXT NOT NULL DEFAULT '',
+                    tenets TEXT NOT NULL DEFAULT '',
+                    current_session INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE scenes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    chronicle_id INTEGER NOT NULL,
+                    session_number INTEGER NOT NULL DEFAULT 1,
+                    scene_order INTEGER NOT NULL DEFAULT 1,
+                    title TEXT NOT NULL,
+                    location TEXT NOT NULL DEFAULT '',
+                    scene_type TEXT NOT NULL DEFAULT 'Investigación',
+                    status TEXT NOT NULL DEFAULT 'Planeada',
+                    mood_sensory TEXT NOT NULL DEFAULT '',
+                    objectives TEXT NOT NULL DEFAULT '',
+                    complications TEXT NOT NULL DEFAULT '',
+                    summary TEXT NOT NULL DEFAULT '',
+                    resolution TEXT NOT NULL DEFAULT '',
+                    is_secret INTEGER NOT NULL DEFAULT 0,
+                    secret_notes TEXT NOT NULL DEFAULT '',
+                    character_ids_json TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                INSERT INTO chronicles (title, edition, created_at, updated_at)
+                VALUES ('Legacy9', 'V5', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00');
+                INSERT INTO scenes (chronicle_id, title, created_at, updated_at)
+                VALUES (1, 'Vieja', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00');
+                """
+            )
+            conn.commit()
+            conn.close()
+            db.init_db(mig_db, seed_demo=False, create_backup=False)
+            ov_m = db.get_overview(mig_db, 1)
+            self.assertEqual(ov_m["chronicle"]["masquerade_level"], 1)
+            self.assertEqual(ov_m["chronicle"]["factions"], [])
+            self.assertEqual(ov_m["chronicle"]["spotlight"], {})
+            self.assertEqual(ov_m["scenes"][0]["image_url"], "")
+            self.assertEqual(ov_m["hunt_logs"], [])
 
     def test_character_traits_patch_and_linux_compat(self):
         from backend.server import ReusableThreadingHTTPServer

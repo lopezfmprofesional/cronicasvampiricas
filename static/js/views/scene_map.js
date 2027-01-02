@@ -9,6 +9,8 @@ import {
   statusBadgeClass,
 } from "../utils.js";
 import { openSceneModal } from "./scenes.js";
+import { exportScenesMarkdown, exportScenesMermaid } from "../md_io.js";
+import { downloadTextFile, slugFilename } from "../export_md.js";
 
 const CARD_W = 176;
 const CARD_H = 72;
@@ -385,6 +387,9 @@ export function renderSceneMapView(container, ctx) {
         </div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn btn-sm btn-gold" id="btn-smap-live" title="Abrir Director de Escena en vivo">🎬 Dirigir</button>
+        <button type="button" class="btn btn-sm" id="btn-smap-mermaid" title="Copiar diagrama Mermaid (flowchart LR)">📋 Mermaid</button>
+        <button type="button" class="btn btn-sm" id="btn-smap-export-md" title="Exportar escenas y conexiones en Markdown">📤 MD</button>
         <button type="button" class="btn btn-sm" id="btn-smap-to-list">← Vista lista</button>
         <button type="button" class="btn btn-crimson" id="btn-smap-new-scene">+ Nueva escena</button>
       </div>
@@ -511,7 +516,27 @@ export function renderSceneMapView(container, ctx) {
     </div>
   `;
 
-  // Navegación y creación de escena
+  // Navegación, exportación y creación de escena
+  container.querySelector("#btn-smap-live")?.addEventListener("click", () => ctx.navigate("live_scene"));
+  container.querySelector("#btn-smap-mermaid")?.addEventListener("click", async () => {
+    const mermaid = exportScenesMermaid(visibleScenes, visibleLinks, ctx.state.hideSecrets);
+    try {
+      await navigator.clipboard.writeText(mermaid);
+      ctx.showToast("Diagrama Mermaid copiado al portapapeles.", "success");
+    } catch {
+      ctx.openModal("Diagrama Mermaid (flowchart LR)", `<textarea rows="14" class="mono" style="width:100%;font-size:0.8rem">${escapeHtml(mermaid)}</textarea>`);
+    }
+  });
+  container.querySelector("#btn-smap-export-md")?.addEventListener("click", () => {
+    if (!visibleScenes.length) {
+      ctx.showToast("No hay escenas visibles para exportar.", "error");
+      return;
+    }
+    const charMap = new Map((ctx.state.overview?.characters || []).map((c) => [c.id, c]));
+    const md = exportScenesMarkdown(visibleScenes, charMap, ctx.state.hideSecrets, visibleLinks);
+    downloadTextFile(`mapa-escenas-${slugFilename(ctx.state.overview?.chronicle?.title, "cronica")}.md`, md);
+    ctx.showToast("Mapa de escenas exportado a Markdown.", "success");
+  });
   container.querySelector("#btn-smap-to-list")?.addEventListener("click", () => ctx.navigate("scenes"));
   container.querySelector("#btn-smap-new-scene")?.addEventListener("click", () => {
     const defaultSess = mapFilter.sessionId ? Number(mapFilter.sessionId) : null;

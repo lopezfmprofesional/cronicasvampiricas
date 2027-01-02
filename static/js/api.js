@@ -185,11 +185,19 @@ export const api = {
   createBackup: () => request("/api/backups", { method: "POST" }),
   restoreBackup: (filename) => request("/api/backups/restore", { method: "POST", body: { filename } }),
 
-  // Bloc de notas rápido, Ficha de Coterie y Temporizador en vivo
+  // Bloc de notas rápido, Ficha de Coterie, Temporizador, Spotlight, Facciones y Cazas
   patchScratchpad: (cid, scratchpad) =>
     request(`/api/chronicles/${cid}/scratchpad`, { method: "PATCH", body: { scratchpad } }),
   patchCoterie: (cid, payload) =>
     request(`/api/chronicles/${cid}/coterie`, { method: "PATCH", body: payload }),
   patchTimer: (cid, payload) =>
     request(`/api/chronicles/${cid}/timer`, { method: "PATCH", body: payload }),
+  patchSpotlight: (cid, payload) =>
+    request(`/api/chronicles/${cid}/spotlight`, { method: "PATCH", body: payload }),
+  patchFactions: (cid, payload) =>
+    request(`/api/chronicles/${cid}/factions`, { method: "PATCH", body: payload }),
+  createHuntLog: (cid, payload) =>
+    request(`/api/chronicles/${cid}/hunts`, { method: "POST", body: payload }),
+  deleteHuntLog: (id) =>
+    request(`/api/hunts/${id}`, { method: "DELETE" }),
 };

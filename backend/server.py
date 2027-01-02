@@ -615,6 +615,12 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(created, HTTPStatus.CREATED)
                 return
 
+            m = re.fullmatch(r"/api/chronicles/(\d+)/hunts", path)
+            if m:
+                created = db.create_hunt_log(self.db_path, int(m.group(1)), body)
+                self._send_json(created, HTTPStatus.CREATED)
+                return
+
             m = re.fullmatch(r"/api/chronicles/(\d+)/keypoints", path)
             if m:
                 created = db.create_key_point(self.db_path, int(m.group(1)), body)
@@ -877,6 +883,28 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(updated)
                 return
 
+            m = re.fullmatch(r"/api/chronicles/(\d+)/spotlight", path)
+            if m:
+                cid = int(m.group(1))
+                updated = db.patch_chronicle_spotlight(self.db_path, cid, body)
+                if not updated:
+                    self._send_error_json("Crónica no encontrada.", HTTPStatus.NOT_FOUND)
+                    return
+                EVENT_HUB.publish(cid, "spotlight")
+                self._send_json(updated)
+                return
+
+            m = re.fullmatch(r"/api/chronicles/(\d+)/factions", path)
+            if m:
+                cid = int(m.group(1))
+                updated = db.patch_chronicle_factions(self.db_path, cid, body)
+                if not updated:
+                    self._send_error_json("Crónica no encontrada.", HTTPStatus.NOT_FOUND)
+                    return
+                EVENT_HUB.publish(cid, "factions")
+                self._send_json(updated)
+                return
+
             m = re.fullmatch(r"/api/characters/(\d+)/traits", path)
             if m:
                 updated = db.patch_character_traits(self.db_path, int(m.group(1)), body)
@@ -964,6 +992,7 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 (r"/api/characters/(\d+)", db.delete_character, "Personaje"),
                 (r"/api/scenes/(\d+)", db.delete_scene, "Escena"),
                 (r"/api/scene-links/(\d+)", db.delete_scene_link, "Conexión de escena"),
+                (r"/api/hunts/(\d+)", db.delete_hunt_log, "Registro de caza"),
                 (r"/api/keypoints/(\d+)", db.delete_key_point, "Punto clave"),
                 (r"/api/clocks/(\d+)", db.delete_clock, "Reloj"),
                 (r"/api/relationships/(\d+)", db.delete_relationship, "Relación"),

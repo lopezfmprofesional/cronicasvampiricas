@@ -600,16 +600,49 @@ function renderTable(data) {
       ${cot.agreements ? `<div class="soft" style="font-size:0.84rem;white-space:pre-line">${escapeHtml(cot.agreements)}</div>` : ""}
     </section>` : "";
 
+  const spot = chronicle.spotlight && chronicle.spotlight.active ? chronicle.spotlight : null;
+  const spotlightHtml = spot ? `
+    <section class="card mesa-spotlight mesa-span-2">
+      ${spot.image_url ? `<img src="${escapeHtml(spot.image_url)}" alt="${escapeHtml(spot.title || "Proyección")}" class="mesa-spotlight-img ${spot.kind === "character" ? "is-portrait" : ""}" />` : ""}
+      <div class="mesa-spotlight-body">
+        <div class="badges" style="margin-bottom:4px">
+          <span class="badge badge-crimson">${spot.kind === "character" ? "Hablando ahora" : "Escena proyectada"}</span>
+          ${spot.subtitle ? `<span class="badge badge-gold">${escapeHtml(spot.subtitle)}</span>` : ""}
+        </div>
+        <h2>${escapeHtml(spot.title || "")}</h2>
+        ${spot.caption ? `<p style="font-style:italic;font-family:var(--font-serif);margin-top:6px;white-space:pre-line">${escapeHtml(spot.caption)}</p>` : ""}
+      </div>
+    </section>` : "";
+
+  const masqLabels = ["Tranquila", "Rumores", "Vigilancia", "Alerta", "Crisis", "Purga / Caza de Sangre"];
+  const attLabels = { "-2": "Hostil", "-1": "Desconfiado", "0": "Neutral", "1": "Favorable", "2": "Aliado" };
+  const attCls = (v) => (v >= 1 ? "badge-emerald" : v <= -1 ? "badge-crimson" : "");
+  const masqLevel = Math.max(0, Math.min(5, Number(chronicle.masquerade_level ?? 1)));
+  const pubFactions = Array.isArray(chronicle.factions) ? chronicle.factions : [];
+  const factionsHtml = (pubFactions.length || masqLevel >= 2) ? `
+    <section class="card mesa-span-2">
+      <div class="card-header" style="margin-bottom:6px;flex-wrap:wrap;gap:6px">
+        <h2 style="font-size:1rem">${ed === "VDA20" ? "Silencio de la Sangre" : "Presión de la Mascarada"}</h2>
+        <span class="badge ${masqLevel >= 4 ? "badge-crimson" : masqLevel >= 2 ? "badge-amber" : "badge-emerald"} mono">Nivel ${masqLevel}/5 · ${escapeHtml(masqLabels[masqLevel] || "")}</span>
+      </div>
+      ${pubFactions.length ? `
+        <div class="badges" style="gap:6px">
+          ${pubFactions.map((f) => `<span class="badge ${attCls(Number(f.attitude) || 0)}">${escapeHtml(f.name)}: ${escapeHtml(attLabels[String(f.attitude ?? 0)] || "Neutral")}</span>`).join("")}
+        </div>` : ""}
+    </section>` : "";
+
   const root = document.getElementById("mesa-root");
   const myTrackersHtml = myChar ? renderMyTrackersCard(myChar, ed) : "";
   const mySheetHtml = myChar ? renderMySheetCard(myChar, ed) : "";
   root.innerHTML = `
+    ${spotlightHtml}
     ${timerHtml}
     ${combatHtml}
     ${myTrackersHtml}
     ${mySheetHtml}
     ${whispersHtml}
     ${handoutsHtml}
+    ${factionsHtml}
     ${cotHtml}
 
     <section class="card card-crimson mesa-span-2">

@@ -503,6 +503,9 @@ Los vástagos son recibidos en riguroso silencio. Cada palabra mal medida puede 
 ## Resolución
 Si convencen a la corte, obtienen escolta y una llave sellada; si fracasan, el Príncipe envía observadores hostiles.
 
+## Conexiones
+- **[Secuencia] Emboscada en el Puente de Piedra** — Al salir del Alcázar
+
 ## Notas secretas del Narrador
 El copero es un espía de los Altos Clanes que memoriza cada rostro.
 
@@ -558,6 +561,9 @@ El contacto exige discreción total y entrega un sobre con tres fotografías noc
 
 ## Resolución
 La coterie obtiene una pista hacia el almacén portuario, pero queda marcada por un observador.
+
+## Conexiones
+- **[Pista / Investigación] Persecución en los muelles** — Si rastrean el sobre hasta el puerto
 
 ## Notas secretas del Narrador
 El sobre contiene un microtransmisor oculto en el doble fondo del papel.
@@ -733,7 +739,7 @@ export function exportCharactersMarkdown(chars = [], edition = "V5", hideSecrets
   return list.map((ch) => formatSingleCharacterMd(ch, edition, hideSecrets)).join("\n\n---\n\n");
 }
 
-export function exportSceneMarkdown(sc, charMap = new Map(), hideSecrets = true) {
+export function exportSceneMarkdown(sc, charMap = new Map(), hideSecrets = true, { sceneLinks = [], sceneMap = new Map() } = {}) {
   const lines = [];
   lines.push(`# ${sc.title}`);
   lines.push("");
@@ -779,6 +785,20 @@ export function exportSceneMarkdown(sc, charMap = new Map(), hideSecrets = true)
     lines.push(sc.resolution);
     lines.push("");
   }
+  const outLinks = (sceneLinks || []).filter(
+    (l) => l.source_id === sc.id && (!hideSecrets || !l.is_secret) && sceneMap.has(l.target_id),
+  );
+  if (outLinks.length) {
+    lines.push("## Conexiones");
+    for (const l of outLinks) {
+      const tgt = sceneMap.get(l.target_id);
+      if (hideSecrets && tgt.is_secret) continue;
+      const bi = l.bidirectional ? " <-> " : " ";
+      const extra = [l.label, l.condition_text ? `Si: ${l.condition_text}` : ""].filter(Boolean).join(" · ");
+      lines.push(`- **[${l.link_type || "Secuencia"}]**${bi}${tgt.title}${extra ? ` — ${extra}` : ""}`);
+    }
+    lines.push("");
+  }
   if (!hideSecrets && sc.secret_notes) {
     lines.push("## Notas secretas del Narrador");
     lines.push(sc.secret_notes);
@@ -788,9 +808,34 @@ export function exportSceneMarkdown(sc, charMap = new Map(), hideSecrets = true)
   return lines.join("\n").trimEnd();
 }
 
-export function exportScenesMarkdown(scenes = [], charMap = new Map(), hideSecrets = true) {
+export function exportScenesMarkdown(scenes = [], charMap = new Map(), hideSecrets = true, sceneLinks = []) {
   const list = Array.isArray(scenes) ? scenes : [];
-  return list.map((sc) => exportSceneMarkdown(sc, charMap, hideSecrets)).join("\n\n---\n\n");
+  const sceneMap = new Map(list.map((s) => [s.id, s]));
+  return list
+    .map((sc) => exportSceneMarkdown(sc, charMap, hideSecrets, { sceneLinks, sceneMap }))
+    .join("\n\n---\n\n");
+}
+
+export function exportScenesMermaid(scenes = [], sceneLinks = [], hideSecrets = true) {
+  const visible = (scenes || []).filter((s) => !hideSecrets || !s.is_secret);
+  const visMap = new Map(visible.map((s) => [s.id, s]));
+  const esc = (t) => String(t || "").replace(/"/g, "'").replace(/[\r\n]+/g, " ");
+  const lines = ["flowchart LR"];
+  for (const sc of visible) {
+    lines.push(`  S${sc.id}["S${sc.session_number || 1} #${sc.scene_order || 1}: ${esc(sc.title)}"]`);
+  }
+  for (const l of sceneLinks || []) {
+    if (hideSecrets && l.is_secret) continue;
+    if (!visMap.has(l.source_id) || !visMap.has(l.target_id)) continue;
+    const lbl = esc([l.link_type, l.label || l.condition_text].filter(Boolean).join(" — "));
+    const arrow = l.is_secret ? "-.->" : l.bidirectional ? "<-->" : "-->";
+    if (lbl) {
+      lines.push(`  S${l.source_id} ${arrow}|"${lbl}"| S${l.target_id}`);
+    } else {
+      lines.push(`  S${l.source_id} ${arrow} S${l.target_id}`);
+    }
+  }
+  return lines.join("\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -1231,6 +1276,7 @@ export function parseScenesMarkdown(mdText, characters = []) {
       is_secret: false,
       secret_notes: "",
       character_ids: [],
+      _links: [],
       _resolved_names: [],
       _unresolved_names: [],
     };
@@ -1279,6 +1325,44 @@ export function parseScenesMarkdown(mdText, characters = []) {
         sc.summary = bodyText;
       } else if (k.includes("resolucion")) {
         sc.resolution = bodyText;
+      } else if (k.includes("conexion") || k.includes("transicion") || k.includes("salidas")) {
+        for (const raw of sec.lines) {
+          const item = raw.trim().replace(/^[-*+]\s+/, "");
+          if (!item) continue;
+          const m = item.match(/^(?:\*\*)?\[([^\]]+)\](?:\*\*)?\s*(<->|↔|->|→)?\s*(.+)$/);
+          let linkType = "Secuencia";
+          let bidirectional = false;
+          let rest = item;
+          if (m) {
+            linkType = m[1].trim() || "Secuencia";
+            bidirectional = m[2] === "<->" || m[2] === "↔";
+            rest = m[3].trim();
+          } else {
+            const am = item.match(/^(<->|↔|->|→)\s*(.+)$/);
+            if (am) {
+              bidirectional = am[1] === "<->" || am[1] === "↔";
+              rest = am[2].trim();
+            }
+          }
+          const parts = rest.split(/\s+[—–-]\s+/);
+          let targetTitle = parts[0].trim();
+          const extra = parts.slice(1).join(" — ").trim();
+          let label = extra;
+          let conditionText = "";
+          if (/^si\s*:/i.test(extra)) {
+            conditionText = extra.replace(/^si\s*:\s*/i, "").trim();
+            label = "";
+          } else {
+            const cm = targetTitle.match(/^(.+?)\s*\(([^)]+)\)\s*$/);
+            if (cm && !extra) {
+              targetTitle = cm[1].trim();
+              conditionText = cm[2].trim();
+            }
+          }
+          if (targetTitle) {
+            sc._links.push({ link_type: linkType, target_title: targetTitle, label, condition_text: conditionText, bidirectional });
+          }
+        }
       } else if (k.includes("nota secreta") || k.includes("notas secretas") || k.includes("secreto")) {
         sc.secret_notes = bodyText;
       }
@@ -1541,12 +1625,17 @@ export function openImportScenesMdModal(ctx, { defaultSessionId = null } = {}) {
                       <span class="badge ${statusBadgeClass(sc.status)}">${escapeHtml(sc.status)}</span>
                       <span class="badge">${escapeHtml(sc.scene_type)}</span>
                       ${sc.is_secret ? `<span class="badge badge-secret">Oculta</span>` : ""}
+                      ${sc._links?.length ? `<span class="badge badge-gold mono">${sc._links.length} conex.</span>` : ""}
                     </div>
                   </div>
                   ${(sc._resolved_names.length || sc._unresolved_names.length) ? `
                     <div class="badges" style="margin-top:5px">
                       ${sc._resolved_names.map((n) => `<span class="badge badge-emerald">✓ ${escapeHtml(n)}</span>`).join("")}
                       ${sc._unresolved_names.map((n) => `<span class="badge" title="No coincide con ninguna ficha existente">? ${escapeHtml(n)}</span>`).join("")}
+                    </div>` : ""}
+                  ${sc._links?.length ? `
+                    <div class="muted" style="font-size:0.74rem;margin-top:4px">
+                      ${sc._links.map((lk) => `→ [${escapeHtml(lk.link_type)}] ${escapeHtml(lk.target_title)}`).join(" · ")}
                     </div>` : ""}
                 </div>`).join("")}
             </div>`;
@@ -1593,7 +1682,13 @@ export function openImportScenesMdModal(ctx, { defaultSessionId = null } = {}) {
             : (ctx.state.overview?.chronicle?.current_session || 1);
 
           let created = 0;
+          let linksCreated = 0;
           const errors = [];
+          const titleToId = new Map();
+          for (const ex of ctx.state.overview?.scenes || []) {
+            titleToId.set(normKey(ex.title), ex.id);
+          }
+          const createdPairs = [];
           for (const item of parsed) {
             const payload = {
               title: item.title,
@@ -1613,10 +1708,31 @@ export function openImportScenesMdModal(ctx, { defaultSessionId = null } = {}) {
               character_ids: item.character_ids,
             };
             try {
-              await ctx.api.createScene(ctx.state.activeChronicleId, payload);
+              const saved = await ctx.api.createScene(ctx.state.activeChronicleId, payload);
               created += 1;
+              titleToId.set(normKey(saved.title), saved.id);
+              createdPairs.push({ id: saved.id, links: item._links || [] });
             } catch (err) {
               errors.push(`${item.title}: ${err.message}`);
+            }
+          }
+          for (const pair of createdPairs) {
+            for (const lk of pair.links) {
+              const tgtId = titleToId.get(normKey(lk.target_title));
+              if (!tgtId || tgtId === pair.id) continue;
+              try {
+                await ctx.api.createSceneLink(ctx.state.activeChronicleId, {
+                  source_id: pair.id,
+                  target_id: tgtId,
+                  link_type: lk.link_type || "Secuencia",
+                  label: lk.label || "",
+                  condition_text: lk.condition_text || "",
+                  bidirectional: Boolean(lk.bidirectional),
+                });
+                linksCreated += 1;
+              } catch {
+                // ignorar conexión duplicada o fallida puntual
+              }
             }
           }
           ctx.closeModal();
@@ -1625,7 +1741,7 @@ export function openImportScenesMdModal(ctx, { defaultSessionId = null } = {}) {
           if (errors.length) {
             ctx.showToast(`Importadas ${created}/${parsed.length}. Error: ${errors[0]}`, "error");
           } else {
-            ctx.showToast(`Importada(s) ${created} escena(s) desde Markdown.`, "success");
+            ctx.showToast(`Importada(s) ${created} escena(s)${linksCreated ? ` y ${linksCreated} conexión(es)` : ""}.`, "success");
           }
         });
       },
