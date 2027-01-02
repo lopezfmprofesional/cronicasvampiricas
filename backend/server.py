@@ -609,6 +609,12 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(created, HTTPStatus.CREATED)
                 return
 
+            m = re.fullmatch(r"/api/chronicles/(\d+)/scene-links", path)
+            if m:
+                created = db.create_scene_link(self.db_path, int(m.group(1)), body)
+                self._send_json(created, HTTPStatus.CREATED)
+                return
+
             m = re.fullmatch(r"/api/chronicles/(\d+)/keypoints", path)
             if m:
                 created = db.create_key_point(self.db_path, int(m.group(1)), body)
@@ -782,6 +788,7 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 (r"/api/chronicles/(\d+)", db.update_chronicle, "Crónica"),
                 (r"/api/characters/(\d+)", db.update_character, "Personaje"),
                 (r"/api/scenes/(\d+)", db.update_scene, "Escena"),
+                (r"/api/scene-links/(\d+)", db.update_scene_link, "Conexión de escena"),
                 (r"/api/keypoints/(\d+)", db.update_key_point, "Punto clave"),
                 (r"/api/clocks/(\d+)", db.update_clock, "Reloj"),
                 (r"/api/relationships/(\d+)", db.update_relationship, "Relación"),
@@ -850,6 +857,22 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 )
                 if not updated:
                     self._send_error_json("Personaje no encontrado.", HTTPStatus.NOT_FOUND)
+                    return
+                self._send_json(updated)
+                return
+
+            m = re.fullmatch(r"/api/scenes/(\d+)/position", path)
+            if m:
+                if "graph_x" not in body or "graph_y" not in body:
+                    raise ValueError("Se requieren graph_x y graph_y.")
+                updated = db.patch_scene_position(
+                    self.db_path,
+                    int(m.group(1)),
+                    body["graph_x"],
+                    body["graph_y"],
+                )
+                if not updated:
+                    self._send_error_json("Escena no encontrada.", HTTPStatus.NOT_FOUND)
                     return
                 self._send_json(updated)
                 return
@@ -940,6 +963,7 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 (r"/api/chronicles/(\d+)", db.delete_chronicle, "Crónica"),
                 (r"/api/characters/(\d+)", db.delete_character, "Personaje"),
                 (r"/api/scenes/(\d+)", db.delete_scene, "Escena"),
+                (r"/api/scene-links/(\d+)", db.delete_scene_link, "Conexión de escena"),
                 (r"/api/keypoints/(\d+)", db.delete_key_point, "Punto clave"),
                 (r"/api/clocks/(\d+)", db.delete_clock, "Reloj"),
                 (r"/api/relationships/(\d+)", db.delete_relationship, "Relación"),

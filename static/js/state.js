@@ -41,6 +41,15 @@ export function getScenes({ includeHidden = false } = {}) {
   return list.filter((s) => !s.is_secret);
 }
 
+export function getSceneLinks({ includeHidden = false } = {}) {
+  const list = state.overview?.scene_links || [];
+  if (includeHidden || !state.hideSecrets) return list;
+  const visibleSceneIds = new Set(getScenes().map((s) => s.id));
+  return list.filter(
+    (l) => !l.is_secret && visibleSceneIds.has(l.source_id) && visibleSceneIds.has(l.target_id),
+  );
+}
+
 export function getKeyPoints({ includeHidden = false } = {}) {
   const list = state.overview?.key_points || [];
   if (includeHidden || !state.hideSecrets) return list;

@@ -271,6 +271,7 @@ export function renderScenesView(container, ctx) {
         </div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-sm" id="btn-open-scene-map" title="Ver diagrama de flujo no lineal de escenas">🗺 Mapa de Escenas</button>
         <button class="btn btn-sm" id="btn-export-scenes-md" title="Exportar escenas visibles a Markdown">📤 Escenas MD</button>
         <button class="btn btn-sm" id="btn-import-scenes-md" title="Importar escenas desde archivo o plantilla Markdown">📥 Importar Escenas MD</button>
         <button class="btn btn-sm" id="btn-export-chron-md" title="Exportar resumen completo en Markdown">📄 Crónica MD</button>
@@ -312,6 +313,7 @@ export function renderScenesView(container, ctx) {
   container.querySelector("#btn-new-scene")?.addEventListener("click", () => openSceneModal(ctx, null, viewFilter.sessionId ? Number(viewFilter.sessionId) : null));
   container.querySelector("#empty-new-scene")?.addEventListener("click", () => openSceneModal(ctx, null, null));
 
+  container.querySelector("#btn-open-scene-map")?.addEventListener("click", () => ctx.navigate("scene_map"));
   container.querySelector("#btn-export-scenes-md")?.addEventListener("click", () => {
     const scenesToExport = allScenes.filter((sc) => {
       if (ctx.state.hideSecrets && sc.is_secret) return false;

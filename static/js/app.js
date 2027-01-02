@@ -23,6 +23,7 @@ import { openCharacterModal } from "./views/characters.js";
 import { renderDashboard } from "./views/dashboard.js";
 import { renderCharactersView } from "./views/characters.js";
 import { renderScenesView } from "./views/scenes.js";
+import { renderSceneMapView } from "./views/scene_map.js";
 import { renderKeyPointsView } from "./views/keypoints.js";
 import { renderRelationsView } from "./views/relations.js";
 import { renderDiceView, renderDiceDrawer } from "./views/dice.js";
@@ -837,6 +838,9 @@ export function renderActiveView() {
       break;
     case "scenes":
       renderScenesView(container, ctx);
+      break;
+    case "scene_map":
+      renderSceneMapView(container, ctx);
       break;
     case "timeline":
       renderTimelineView(container, ctx);

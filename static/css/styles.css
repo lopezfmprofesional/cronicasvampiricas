@@ -1005,6 +1005,105 @@ p { margin: 0 0 0.5rem; }
 }
 
 /* --------------------------------------------------------------------------
+   Mapa de Escenas SVG (flujo no lineal)
+   -------------------------------------------------------------------------- */
+#scene-map-svg {
+  width: 100%;
+  height: 600px;
+  display: block;
+  user-select: none;
+  touch-action: none;
+  cursor: grab;
+}
+#scene-map-svg.is-panning {
+  cursor: grabbing;
+}
+
+.scene-node-g {
+  cursor: grab;
+}
+.scene-node-g:active {
+  cursor: grabbing;
+}
+.scene-node-card {
+  fill: rgba(20, 17, 27, 0.96);
+  transition: filter 0.15s ease;
+}
+.scene-node-g:hover .scene-node-card {
+  filter: drop-shadow(0 0 8px rgba(200, 160, 85, 0.45));
+}
+.scene-node-g.is-connect-src .scene-node-card {
+  filter: drop-shadow(0 0 10px rgba(244, 63, 94, 0.65));
+}
+.scene-node-meta {
+  fill: #b8adbe;
+  font-family: var(--font-sans);
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+.scene-node-title {
+  fill: #f5f0e8;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 700;
+  pointer-events: none;
+}
+.scene-node-sub {
+  fill: #9b8fa6;
+  font-family: var(--font-sans);
+  font-size: 9.5px;
+  pointer-events: none;
+}
+.scene-node-kp {
+  fill: #e8c678;
+  font-family: var(--font-sans);
+  font-size: 9.5px;
+  font-weight: 700;
+  pointer-events: none;
+}
+.scene-node-secret {
+  font-size: 10px;
+  pointer-events: none;
+}
+
+.scene-edge-group {
+  cursor: pointer;
+}
+.scene-edge-group:hover .scene-edge-path {
+  stroke-width: 3.1;
+  stroke-opacity: 1;
+}
+.scene-edge-label {
+  fill: #f0e8e0;
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 600;
+  text-anchor: middle;
+  paint-order: stroke;
+  stroke: #0b090f;
+  stroke-width: 4px;
+  pointer-events: none;
+}
+.scene-link-row {
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--border);
+  border-radius: 6px;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: flex-start;
+}
+.scene-link-row.is-selected {
+  background: rgba(200, 160, 85, 0.12);
+}
+.btn-connect-active {
+  background: rgba(244, 63, 94, 0.22);
+  border-color: #f43f5e;
+  color: #fecdd3;
+}
+
+/* --------------------------------------------------------------------------
    Cajón y Lanzador de Dados
    -------------------------------------------------------------------------- */
 .dice-drawer {

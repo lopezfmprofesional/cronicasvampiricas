@@ -22,6 +22,26 @@ export const SCENE_TYPES = [
 export const STORY_STATUSES = ["Planeada", "En curso", "Completada", "Pausada"];
 export const SCENE_STATUSES = ["Planeada", "En curso", "Completada", "Descartada"];
 
+export const SCENE_LINK_TYPES = [
+  "Secuencia",
+  "Bifurcación / Condición",
+  "Éxito",
+  "Fallo / Consecuencia",
+  "Pista / Investigación",
+  "Paralela / Simultánea",
+  "Flashback / Visión",
+];
+
+export const SCENE_LINK_COLORS = {
+  "Secuencia": "#c8a055",
+  "Bifurcación / Condición": "#38bdf8",
+  "Éxito": "#34d399",
+  "Fallo / Consecuencia": "#e11d48",
+  "Pista / Investigación": "#a78bfa",
+  "Paralela / Simultánea": "#f59e0b",
+  "Flashback / Visión": "#f472b6",
+};
+
 // ---------------------------------------------------------------------------
 // Helpers de edición (V5, V20, VDA20 = Edad Oscura 20.º Aniversario)
 // ---------------------------------------------------------------------------

@@ -221,6 +221,7 @@ class TestDatabaseAndAPI(unittest.TestCase):
             "/js/views/timeline.js",
             "/js/hunting.js",
             "/js/md_io.js",
+            "/js/views/scene_map.js",
         ]:
             st, h, content = self._req("GET", asset)
             self.assertEqual(st, 200, f"Fallo cargando {asset}")
@@ -314,6 +315,123 @@ class TestDatabaseAndAPI(unittest.TestCase):
             "source_id": c1["id"], "target_id": c1["id"],
         })
         self.assertEqual(st, 400)
+
+    def test_scene_map_positions_links_and_export_import(self):
+        import sqlite3
+
+        st, _, ch = self._req("POST", "/api/chronicles", {"title": "Mapa Escenas Test", "edition": "V5"})
+        self.assertEqual(st, 201)
+        cid = ch["id"]
+
+        st, _, s1 = self._req("POST", f"/api/chronicles/{cid}/scenes", {"title": "Inicio", "session_number": 1, "scene_order": 1})
+        st2, _, s2 = self._req("POST", f"/api/chronicles/{cid}/scenes", {"title": "Rama A", "session_number": 1, "scene_order": 2})
+        st3, _, s3 = self._req("POST", f"/api/chronicles/{cid}/scenes", {"title": "Rama B", "session_number": 1, "scene_order": 3})
+        self.assertEqual((st, st2, st3), (201, 201, 201))
+
+        # Posiciones persistidas
+        st, _, s1_pos = self._req("PATCH", f"/api/scenes/{s1['id']}/position", {"graph_x": -200.5, "graph_y": 40.0})
+        self.assertEqual(st, 200)
+        self.assertEqual(s1_pos["graph_x"], -200.5)
+        self.assertEqual(s1_pos["graph_y"], 40.0)
+
+        # Rechazar autoconexión
+        st, _, err = self._req("POST", f"/api/chronicles/{cid}/scene-links", {"source_id": s1["id"], "target_id": s1["id"]})
+        self.assertEqual(st, 400)
+        self.assertIn("error", err)
+
+        # Crear bifurcaciones A -> B y A -> C
+        st, _, l1 = self._req("POST", f"/api/chronicles/{cid}/scene-links", {
+            "source_id": s1["id"], "target_id": s2["id"], "link_type": "Éxito", "label": "Siguen la pista",
+        })
+        self.assertEqual(st, 201)
+        st, _, l2 = self._req("POST", f"/api/chronicles/{cid}/scene-links", {
+            "source_id": s1["id"], "target_id": s3["id"], "link_type": "Fallo / Consecuencia", "condition_text": "Alarma",
+        })
+        self.assertEqual(st, 201)
+
+        # Actualizar transición
+        st, _, l1_up = self._req("PUT", f"/api/scene-links/{l1['id']}", {
+            "label": "Encuentran el dossier", "condition_text": "Éxito en Investigación", "is_secret": True,
+        })
+        self.assertEqual(st, 200)
+        self.assertEqual(l1_up["label"], "Encuentran el dossier")
+        self.assertTrue(l1_up["is_secret"])
+
+        # Export / Import remapea scene_links y conserva posiciones
+        st, _, bundle = self._req("GET", f"/api/chronicles/{cid}/export")
+        self.assertEqual(st, 200)
+        self.assertEqual(len(bundle["scene_links"]), 2)
+        st, _, imp = self._req("POST", "/api/chronicles/import", bundle)
+        self.assertEqual(st, 201)
+        st, _, imp_ov = self._req("GET", f"/api/chronicles/{imp['id']}/overview")
+        self.assertEqual(st, 200)
+        self.assertEqual(len(imp_ov["scene_links"]), 2)
+        imp_s1 = next(s for s in imp_ov["scenes"] if s["title"] == "Inicio")
+        self.assertEqual(imp_s1["graph_x"], -200.5)
+        self.assertEqual(imp_s1["graph_y"], 40.0)
+        imp_scene_ids = {s["id"] for s in imp_ov["scenes"]}
+        for sl in imp_ov["scene_links"]:
+            self.assertIn(sl["source_id"], imp_scene_ids)
+            self.assertIn(sl["target_id"], imp_scene_ids)
+            self.assertEqual(sl["source_id"], imp_s1["id"])
+
+        # Eliminar transición
+        st, _, _ = self._req("DELETE", f"/api/scene-links/{l2['id']}")
+        self.assertEqual(st, 200)
+        st, _, ov = self._req("GET", f"/api/chronicles/{cid}/overview")
+        self.assertEqual(len(ov["scene_links"]), 1)
+
+        # Migración legacy sin scenes.graph_x/graph_y ni tabla scene_links
+        with tempfile.TemporaryDirectory() as mig_dir:
+            mig_db = Path(mig_dir) / "legacy_scenes.db"
+            conn = sqlite3.connect(str(mig_db))
+            conn.executescript(
+                """
+                CREATE TABLE chronicles (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    edition TEXT NOT NULL CHECK (edition IN ('V5', 'V20', 'VDA20')),
+                    setting TEXT NOT NULL DEFAULT '',
+                    synopsis TEXT NOT NULL DEFAULT '',
+                    tenets TEXT NOT NULL DEFAULT '',
+                    current_session INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE scenes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    chronicle_id INTEGER NOT NULL,
+                    session_number INTEGER NOT NULL DEFAULT 1,
+                    scene_order INTEGER NOT NULL DEFAULT 1,
+                    title TEXT NOT NULL,
+                    location TEXT NOT NULL DEFAULT '',
+                    scene_type TEXT NOT NULL DEFAULT 'Investigación',
+                    status TEXT NOT NULL DEFAULT 'Planeada',
+                    mood_sensory TEXT NOT NULL DEFAULT '',
+                    objectives TEXT NOT NULL DEFAULT '',
+                    complications TEXT NOT NULL DEFAULT '',
+                    summary TEXT NOT NULL DEFAULT '',
+                    resolution TEXT NOT NULL DEFAULT '',
+                    is_secret INTEGER NOT NULL DEFAULT 0,
+                    secret_notes TEXT NOT NULL DEFAULT '',
+                    character_ids_json TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                INSERT INTO chronicles (title, edition, created_at, updated_at)
+                VALUES ('Legacy', 'V5', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00');
+                INSERT INTO scenes (chronicle_id, title, created_at, updated_at)
+                VALUES (1, 'Escena vieja', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00');
+                """
+            )
+            conn.commit()
+            conn.close()
+
+            db.init_db(mig_db, seed_demo=False, create_backup=False)
+            ov_mig = db.get_overview(mig_db, 1)
+            self.assertEqual(ov_mig["scenes"][0]["graph_x"], 0.0)
+            self.assertEqual(ov_mig["scenes"][0]["graph_y"], 0.0)
+            self.assertEqual(ov_mig["scene_links"], [])
 
     def test_character_traits_patch_and_linux_compat(self):
         from backend.server import ReusableThreadingHTTPServer

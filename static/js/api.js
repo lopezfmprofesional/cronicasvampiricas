@@ -47,7 +47,16 @@ export const api = {
   // Escenas
   createScene: (cid, payload) => request(`/api/chronicles/${cid}/scenes`, { method: "POST", body: payload }),
   updateScene: (id, payload) => request(`/api/scenes/${id}`, { method: "PUT", body: payload }),
+  patchScenePosition: (id, graph_x, graph_y) =>
+    request(`/api/scenes/${id}/position`, { method: "PATCH", body: { graph_x, graph_y } }),
   deleteScene: (id) => request(`/api/scenes/${id}`, { method: "DELETE" }),
+
+  // Conexiones entre escenas (Mapa de Escenas)
+  createSceneLink: (cid, payload) =>
+    request(`/api/chronicles/${cid}/scene-links`, { method: "POST", body: payload }),
+  updateSceneLink: (id, payload) =>
+    request(`/api/scene-links/${id}`, { method: "PUT", body: payload }),
+  deleteSceneLink: (id) => request(`/api/scene-links/${id}`, { method: "DELETE" }),
 
   // Puntos clave
   createKeyPoint: (cid, payload) => request(`/api/chronicles/${cid}/keypoints`, { method: "POST", body: payload }),

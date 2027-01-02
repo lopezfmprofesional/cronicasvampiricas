@@ -174,10 +174,30 @@ CREATE TABLE IF NOT EXISTS scenes (
     is_secret INTEGER NOT NULL DEFAULT 0,
     secret_notes TEXT NOT NULL DEFAULT '',
     character_ids_json TEXT NOT NULL DEFAULT '[]',
+    graph_x REAL NOT NULL DEFAULT 0,
+    graph_y REAL NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE,
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS scene_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chronicle_id INTEGER NOT NULL,
+    source_id INTEGER NOT NULL,
+    target_id INTEGER NOT NULL,
+    link_type TEXT NOT NULL DEFAULT 'Secuencia',
+    label TEXT NOT NULL DEFAULT '',
+    condition_text TEXT NOT NULL DEFAULT '',
+    bidirectional INTEGER NOT NULL DEFAULT 0,
+    is_secret INTEGER NOT NULL DEFAULT 0,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE,
+    FOREIGN KEY (source_id) REFERENCES scenes(id) ON DELETE CASCADE,
+    FOREIGN KEY (target_id) REFERENCES scenes(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS key_points (
@@ -403,6 +423,7 @@ CREATE INDEX IF NOT EXISTS idx_blood_bonds_chronicle ON blood_bonds(chronicle_id
 
 CREATE INDEX IF NOT EXISTS idx_characters_chronicle ON characters(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_scenes_chronicle ON scenes(chronicle_id);
+CREATE INDEX IF NOT EXISTS idx_scene_links_chronicle ON scene_links(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_keypoints_chronicle ON key_points(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_clocks_chronicle ON clocks(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_relationships_chronicle ON relationships(chronicle_id);
@@ -441,6 +462,13 @@ def serialize_scene(row: sqlite3.Row) -> dict[str, Any]:
     data = dict(row)
     data["is_secret"] = bool(data["is_secret"])
     data["character_ids"] = _parse_json(data.pop("character_ids_json", "[]"), [])
+    return data
+
+
+def serialize_scene_link(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    data["bidirectional"] = bool(data["bidirectional"])
+    data["is_secret"] = bool(data["is_secret"])
     return data
 
 
@@ -768,6 +796,10 @@ def _migrate_db(conn: sqlite3.Connection) -> None:
     scene_cols = _table_columns(conn, "scenes")
     if scene_cols and "session_id" not in scene_cols:
         conn.execute("ALTER TABLE scenes ADD COLUMN session_id INTEGER REFERENCES sessions(id) ON DELETE SET NULL")
+    if scene_cols and "graph_x" not in scene_cols:
+        conn.execute("ALTER TABLE scenes ADD COLUMN graph_x REAL NOT NULL DEFAULT 0")
+    if scene_cols and "graph_y" not in scene_cols:
+        conn.execute("ALTER TABLE scenes ADD COLUMN graph_y REAL NOT NULL DEFAULT 0")
     if scene_cols:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_scenes_session ON scenes(session_id)")
         if "sessions" in tables:
@@ -1382,15 +1414,17 @@ def _seed_demo_chronicle(conn: sqlite3.Connection) -> None:
         ),
     ]
 
+    demo_positions = [(-260.0, -20.0), (0.0, -20.0), (260.0, -20.0)]
     scene_ids: list[int] = []
-    for sc in scenes_seed:
+    for idx, sc in enumerate(scenes_seed):
+        gx, gy = demo_positions[idx] if idx < len(demo_positions) else (idx * 220.0, 0.0)
         cur = conn.execute(
             """
             INSERT INTO scenes (
                 chronicle_id, session_id, session_number, scene_order, title, location, scene_type,
                 status, mood_sensory, objectives, complications, summary, resolution,
-                is_secret, secret_notes, character_ids_json, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                is_secret, secret_notes, character_ids_json, graph_x, graph_y, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 cid,
@@ -1409,11 +1443,28 @@ def _seed_demo_chronicle(conn: sqlite3.Connection) -> None:
                 sc[11],
                 sc[12],
                 json.dumps(sc[13], ensure_ascii=False),
+                gx,
+                gy,
                 now,
                 now,
             ),
         )
         scene_ids.append(cur.lastrowid)
+
+    if len(scene_ids) >= 3:
+        for src_id, tgt_id, ltype, lbl, cond in [
+            (scene_ids[0], scene_ids[1], "Secuencia", "Tras inspeccionar la galería", ""),
+            (scene_ids[1], scene_ids[2], "Pista / Investigación", "Sello de cera del Sheriff", "Si investigan el rastro"),
+        ]:
+            conn.execute(
+                """
+                INSERT INTO scene_links (
+                    chronicle_id, source_id, target_id, link_type, label,
+                    condition_text, bidirectional, is_secret, notes, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 0, 0, '', ?, ?)
+                """,
+                (cid, src_id, tgt_id, ltype, lbl, cond, now, now),
+            )
 
     # Puntos clave
     keypoints_seed = [
@@ -1792,6 +1843,13 @@ def get_overview(db_path: Path | str, chronicle_id: int) -> dict[str, Any] | Non
                 (chronicle_id,),
             ).fetchall()
         ]
+        scene_links = [
+            serialize_scene_link(r)
+            for r in conn.execute(
+                "SELECT * FROM scene_links WHERE chronicle_id = ? ORDER BY id ASC",
+                (chronicle_id,),
+            ).fetchall()
+        ]
         key_points = [
             serialize_key_point(r)
             for r in conn.execute(
@@ -1880,6 +1938,7 @@ def get_overview(db_path: Path | str, chronicle_id: int) -> dict[str, Any] | Non
             "chronicle": serialize_chronicle(ch),
             "characters": characters,
             "scenes": scenes,
+            "scene_links": scene_links,
             "key_points": key_points,
             "clocks": clocks,
             "relationships": relationships,
@@ -2524,6 +2583,13 @@ def delete_character(db_path: Path | str, character_id: int) -> bool:
 # ---------------------------------------------------------------------------
 
 
+def _default_scene_position(conn: sqlite3.Connection, chronicle_id: int) -> tuple[float, float]:
+    count = conn.execute("SELECT COUNT(*) FROM scenes WHERE chronicle_id = ?", (chronicle_id,)).fetchone()[0]
+    col = count % 4
+    row = count // 4
+    return (-320.0 + col * 215.0, -180.0 + row * 135.0)
+
+
 def create_scene(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]) -> dict[str, Any]:
     title = str(payload.get("title", "")).strip()
     if not title:
@@ -2551,13 +2617,16 @@ def create_scene(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]
             ).fetchone()
             if srow:
                 session_id = int(srow["id"])
+        def_x, def_y = _default_scene_position(conn, chronicle_id)
+        gx = _to_float(payload.get("graph_x"), def_x) if "graph_x" in payload else def_x
+        gy = _to_float(payload.get("graph_y"), def_y) if "graph_y" in payload else def_y
         cur = conn.execute(
             """
             INSERT INTO scenes (
                 chronicle_id, session_id, session_number, scene_order, title, location, scene_type,
                 status, mood_sensory, objectives, complications, summary, resolution,
-                is_secret, secret_notes, character_ids_json, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                is_secret, secret_notes, character_ids_json, graph_x, graph_y, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 chronicle_id,
@@ -2576,12 +2645,33 @@ def create_scene(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]
                 _to_bool(payload.get("is_secret", False)),
                 str(payload.get("secret_notes", "")).strip(),
                 _dump_json(payload.get("character_ids"), []),
+                gx,
+                gy,
                 now,
                 now,
             ),
         )
         _touch_chronicle(conn, chronicle_id)
         row = conn.execute("SELECT * FROM scenes WHERE id = ?", (cur.lastrowid,)).fetchone()
+        conn.commit()
+        return serialize_scene(row)
+
+
+def patch_scene_position(
+    db_path: Path | str,
+    scene_id: int,
+    graph_x: float,
+    graph_y: float,
+) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT id, chronicle_id FROM scenes WHERE id = ?", (scene_id,)).fetchone()
+        if not existing:
+            return None
+        conn.execute(
+            "UPDATE scenes SET graph_x = ?, graph_y = ?, updated_at = ? WHERE id = ?",
+            (_to_float(graph_x, 0.0), _to_float(graph_y, 0.0), _now_iso(), scene_id),
+        )
+        row = conn.execute("SELECT * FROM scenes WHERE id = ?", (scene_id,)).fetchone()
         conn.commit()
         return serialize_scene(row)
 
@@ -2955,6 +3045,110 @@ def delete_relationship(db_path: Path | str, relationship_id: int) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# Conexiones entre escenas (Mapa de Escenas no lineal)
+# ---------------------------------------------------------------------------
+
+
+def create_scene_link(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    source_id = _to_int(payload.get("source_id"), 0)
+    target_id = _to_int(payload.get("target_id"), 0)
+    if not source_id or not target_id or source_id == target_id:
+        raise ValueError("Debes elegir dos escenas distintas para crear una conexión.")
+    now = _now_iso()
+    with get_connection(db_path) as conn:
+        if not conn.execute("SELECT 1 FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone():
+            raise LookupError("Crónica no encontrada.")
+        src = conn.execute(
+            "SELECT 1 FROM scenes WHERE id = ? AND chronicle_id = ?",
+            (source_id, chronicle_id),
+        ).fetchone()
+        tgt = conn.execute(
+            "SELECT 1 FROM scenes WHERE id = ? AND chronicle_id = ?",
+            (target_id, chronicle_id),
+        ).fetchone()
+        if not src or not tgt:
+            raise ValueError("Las escenas seleccionadas no pertenecen a esta crónica.")
+        cur = conn.execute(
+            """
+            INSERT INTO scene_links (
+                chronicle_id, source_id, target_id, link_type, label,
+                condition_text, bidirectional, is_secret, notes, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                chronicle_id,
+                source_id,
+                target_id,
+                str(payload.get("link_type", "Secuencia")).strip() or "Secuencia",
+                str(payload.get("label", "")).strip(),
+                str(payload.get("condition_text", "")).strip(),
+                _to_bool(payload.get("bidirectional", False)),
+                _to_bool(payload.get("is_secret", False)),
+                str(payload.get("notes", "")).strip(),
+                now,
+                now,
+            ),
+        )
+        _touch_chronicle(conn, chronicle_id)
+        row = conn.execute("SELECT * FROM scene_links WHERE id = ?", (cur.lastrowid,)).fetchone()
+        conn.commit()
+        return serialize_scene_link(row)
+
+
+def update_scene_link(db_path: Path | str, link_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT * FROM scene_links WHERE id = ?", (link_id,)).fetchone()
+        if not existing:
+            return None
+        source_id = _to_int(payload.get("source_id"), existing["source_id"])
+        target_id = _to_int(payload.get("target_id"), existing["target_id"])
+        if not source_id or not target_id or source_id == target_id:
+            raise ValueError("Las escenas de la conexión deben ser distintas.")
+        cid = existing["chronicle_id"]
+        if source_id != existing["source_id"] or target_id != existing["target_id"]:
+            src = conn.execute("SELECT 1 FROM scenes WHERE id = ? AND chronicle_id = ?", (source_id, cid)).fetchone()
+            tgt = conn.execute("SELECT 1 FROM scenes WHERE id = ? AND chronicle_id = ?", (target_id, cid)).fetchone()
+            if not src or not tgt:
+                raise ValueError("Las escenas seleccionadas no pertenecen a esta crónica.")
+        now = _now_iso()
+        conn.execute(
+            """
+            UPDATE scene_links
+            SET source_id = ?, target_id = ?, link_type = ?, label = ?,
+                condition_text = ?, bidirectional = ?, is_secret = ?, notes = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                source_id,
+                target_id,
+                str(payload.get("link_type", existing["link_type"])).strip() or "Secuencia",
+                str(payload.get("label", existing["label"])).strip(),
+                str(payload.get("condition_text", existing["condition_text"])).strip(),
+                _to_bool(payload["bidirectional"]) if "bidirectional" in payload else existing["bidirectional"],
+                _to_bool(payload["is_secret"]) if "is_secret" in payload else existing["is_secret"],
+                str(payload.get("notes", existing["notes"])).strip(),
+                now,
+                link_id,
+            ),
+        )
+        _touch_chronicle(conn, cid)
+        row = conn.execute("SELECT * FROM scene_links WHERE id = ?", (link_id,)).fetchone()
+        conn.commit()
+        return serialize_scene_link(row)
+
+
+def delete_scene_link(db_path: Path | str, link_id: int) -> bool:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT chronicle_id FROM scene_links WHERE id = ?", (link_id,)).fetchone()
+        if not row:
+            return False
+        conn.execute("DELETE FROM scene_links WHERE id = ?", (link_id,))
+        _touch_chronicle(conn, row["chronicle_id"])
+        conn.commit()
+        return True
+
+
+# ---------------------------------------------------------------------------
 # Tiradas de dados
 # ---------------------------------------------------------------------------
 
@@ -3256,8 +3450,8 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
                 INSERT INTO scenes (
                     chronicle_id, session_id, session_number, scene_order, title, location, scene_type,
                     status, mood_sensory, objectives, complications, summary, resolution,
-                    is_secret, secret_notes, character_ids_json, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    is_secret, secret_notes, character_ids_json, graph_x, graph_y, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     new_cid,
@@ -3276,12 +3470,43 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
                     _to_bool(sc.get("is_secret", False)),
                     str(sc.get("secret_notes", "")),
                     json.dumps(mapped_cids, ensure_ascii=False),
+                    _to_float(sc.get("graph_x"), 0.0),
+                    _to_float(sc.get("graph_y"), 0.0),
                     now,
                     now,
                 ),
             )
             if old_sid is not None:
                 scene_map[int(old_sid)] = s_cur.lastrowid
+
+        for sl in bundle.get("scene_links", []):
+            old_src = sl.get("source_id")
+            old_tgt = sl.get("target_id")
+            src = scene_map.get(int(old_src)) if old_src is not None else None
+            tgt = scene_map.get(int(old_tgt)) if old_tgt is not None else None
+            if not src or not tgt or src == tgt:
+                continue
+            conn.execute(
+                """
+                INSERT INTO scene_links (
+                    chronicle_id, source_id, target_id, link_type, label,
+                    condition_text, bidirectional, is_secret, notes, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    new_cid,
+                    src,
+                    tgt,
+                    str(sl.get("link_type", "Secuencia")).strip() or "Secuencia",
+                    str(sl.get("label", "")),
+                    str(sl.get("condition_text", "")),
+                    _to_bool(sl.get("bidirectional", False)),
+                    _to_bool(sl.get("is_secret", False)),
+                    str(sl.get("notes", "")),
+                    now,
+                    now,
+                ),
+            )
 
         for kp in bundle.get("key_points", []):
             old_sid = kp.get("scene_id")
