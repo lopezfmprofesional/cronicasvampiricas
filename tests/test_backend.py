@@ -228,6 +228,7 @@ class TestDatabaseAndAPI(unittest.TestCase):
             "/js/tags.js",
             "/js/survival_guide.js",
             "/js/views/rumors_downtime.js",
+            "/js/trash_stats.js",
         ]:
             st, h, content = self._req("GET", asset)
             self.assertEqual(st, 200, f"Fallo cargando {asset}")
@@ -1546,6 +1547,119 @@ class TestDatabaseAndAPI(unittest.TestCase):
         st, _, imp = self._req("POST", "/api/chronicles/import", bundle)
         self.assertEqual(st, 201)
         self.assertEqual(imp["coterie"]["haven_name"], "Cripta de San Isidro")
+
+    def test_alerts_zones_items_and_trash_restore(self):
+        # Crear crónica, dominio, personaje y escena
+        st, _, ch = self._req("POST", "/api/chronicles", {"title": "Lisboa Batch 3", "edition": "V5"})
+        self.assertEqual(st, 201)
+        cid = ch["id"]
+
+        st, _, dom = self._req("POST", f"/api/chronicles/{cid}/domains", {"name": "Alfama"})
+        self.assertEqual(st, 201)
+        st, _, pc1 = self._req("POST", f"/api/chronicles/{cid}/characters", {"role": "pc", "name": "Inês"})
+        self.assertEqual(st, 201)
+        st, _, pc2 = self._req("POST", f"/api/chronicles/{cid}/characters", {"role": "pc", "name": "Diogo"})
+        self.assertEqual(st, 201)
+        st, _, sc = self._req("POST", f"/api/chronicles/{cid}/scenes", {"title": "Convento del Carmo"})
+        self.assertEqual(st, 201)
+
+        # 1. Alertas nocturnas (CRUD + nunca expuestas en /mesa)
+        st, _, al = self._req("POST", f"/api/chronicles/{cid}/alerts", {
+            "title": "Emboscada SI", "target_time": "02:30", "target_night": 1, "category": "Amenaza",
+        })
+        self.assertEqual(st, 201)
+        st, _, al_up = self._req("PUT", f"/api/alerts/{al['id']}", {"triggered": True})
+        self.assertEqual(st, 200)
+        self.assertTrue(al_up["triggered"])
+
+        # 2. Zonas de dominio (CRUD + filtrado en /mesa)
+        st, _, z_pub = self._req("POST", f"/api/chronicles/{cid}/zones", {
+            "label": "Zona Pública", "x_pct": 30, "y_pct": 40, "radius_pct": 14,
+            "color": "#c8a055", "domain_id": dom["id"], "is_secret": False,
+        })
+        self.assertEqual(st, 201)
+        st, _, z_sec = self._req("POST", f"/api/chronicles/{cid}/zones", {
+            "label": "Zona Secreta ST", "x_pct": 70, "y_pct": 60, "radius_pct": 99,
+            "is_secret": True,
+        })
+        self.assertEqual(st, 201)
+        self.assertEqual(z_sec["radius_pct"], 45.0)  # clamped
+
+        st, _, pub = self._req("GET", f"/api/public/chronicles/{cid}/table")
+        self.assertEqual(st, 200)
+        self.assertNotIn("night_alerts", pub)
+        self.assertNotIn("trash_items", pub)
+        self.assertEqual(len(pub["map_zones"]), 1)
+        self.assertEqual(pub["map_zones"][0]["label"], "Zona Pública")
+
+        # 3. Objetos clave y traspaso con historial automático
+        st, _, it = self._req("POST", f"/api/chronicles/{cid}/items", {
+            "name": "Cáliz de Sangre", "item_type": "Reliquia",
+            "holder_id": pc1["id"], "scene_id": sc["id"], "tags": "reliquia, pacto",
+        })
+        self.assertEqual(st, 201)
+        self.assertEqual(it["holder_name"], "Inês")
+        self.assertEqual(len(it["history"]), 1)
+
+        st, _, it_tr = self._req("PUT", f"/api/items/{it['id']}", {
+            "holder_id": pc2["id"], "transfer_note": "Entregado tras audiencia",
+        })
+        self.assertEqual(st, 200)
+        self.assertEqual(it_tr["holder_name"], "Diogo")
+        self.assertEqual(len(it_tr["history"]), 2)
+        self.assertEqual(it_tr["history"][-1]["from"], "Inês")
+        self.assertEqual(it_tr["history"][-1]["to"], "Diogo")
+
+        # 4. Papelera: borrar y restaurar personaje, escena, punto clave y rumor
+        st, _, kp = self._req("POST", f"/api/chronicles/{cid}/keypoints", {"title": "Pista temporal", "scene_id": sc["id"]})
+        self.assertEqual(st, 201)
+        st, _, rm = self._req("POST", f"/api/chronicles/{cid}/rumors", {"title": "Rumor temporal"})
+        self.assertEqual(st, 201)
+
+        self._req("DELETE", f"/api/characters/{pc1['id']}")
+        self._req("DELETE", f"/api/scenes/{sc['id']}")
+        self._req("DELETE", f"/api/keypoints/{kp['id']}")
+        self._req("DELETE", f"/api/rumors/{rm['id']}")
+
+        st, _, trash_res = self._req("GET", f"/api/chronicles/{cid}/trash")
+        self.assertEqual(st, 200)
+        self.assertEqual(len(trash_res["trash"]), 4)
+
+        # Restaurar los 4 elementos
+        for t in trash_res["trash"]:
+            st, _, rest = self._req("POST", f"/api/trash/{t['id']}/restore", {})
+            self.assertEqual(st, 200)
+            self.assertEqual(rest["entity_type"], t["entity_type"])
+
+        st, _, ov = self._req("GET", f"/api/chronicles/{cid}/overview")
+        self.assertEqual(st, 200)
+        self.assertEqual(ov["trash_count"], 0)
+        self.assertEqual(len(ov["characters"]), 2)
+        self.assertEqual(len(ov["scenes"]), 1)
+        self.assertEqual(len(ov["key_points"]), 1)
+        self.assertEqual(len(ov["rumors"]), 1)
+
+        # Vaciar papelera tras otro borrado
+        self._req("DELETE", f"/api/rumors/{ov['rumors'][0]['id']}")
+        st, _, emptied = self._req("DELETE", f"/api/chronicles/{cid}/trash")
+        self.assertEqual(st, 200)
+        self.assertTrue(emptied["cleared"])
+
+        # 5. Exportar / importar conserva alertas, zonas (domain_id remapeado) e ítems (holder_id remapeado)
+        st, _, bundle = self._req("GET", f"/api/chronicles/{cid}/export")
+        self.assertEqual(st, 200)
+        st, _, imp = self._req("POST", "/api/chronicles/import", bundle)
+        self.assertEqual(st, 201)
+        st, _, imp_ov = self._req("GET", f"/api/chronicles/{imp['id']}/overview")
+        self.assertEqual(st, 200)
+        self.assertEqual(len(imp_ov["night_alerts"]), 1)
+        self.assertEqual(len(imp_ov["map_zones"]), 2)
+        self.assertEqual(len(imp_ov["items"]), 1)
+        imp_dom_id = imp_ov["domains"][0]["id"]
+        imp_zone = next(z for z in imp_ov["map_zones"] if z["label"] == "Zona Pública")
+        self.assertEqual(imp_zone["domain_id"], imp_dom_id)
+        imp_diogo_id = next(c["id"] for c in imp_ov["characters"] if c["name"] == "Diogo")
+        self.assertEqual(imp_ov["items"][0]["holder_id"], imp_diogo_id)
 
 
 class TestQRCode(unittest.TestCase):

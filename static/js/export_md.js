@@ -692,3 +692,176 @@ export function printPlayerDossier(overview) {
   win.document.close();
   return true;
 }
+
+export function printStorytellerScript(overview, storyId = null) {
+  if (!overview || !overview.chronicle) return false;
+  const ch = overview.chronicle;
+  const ed = ch.edition || "V5";
+  const allStories = (overview.stories || []).slice().sort((a, b) => (a.story_number || 0) - (b.story_number || 0));
+  const stories = storyId ? allStories.filter((st) => st.id === Number(storyId)) : allStories;
+  const allSessions = (overview.sessions || []).slice().sort((a, b) => (a.session_number || 0) - (b.session_number || 0));
+  const sessions = storyId ? allSessions.filter((s) => s.story_id === Number(storyId)) : allSessions;
+  const sessionIds = new Set(sessions.map((s) => s.id));
+  const allScenes = (overview.scenes || []).slice().sort((a, b) =>
+    (a.session_number || 0) - (b.session_number || 0) || (a.scene_order || 0) - (b.scene_order || 0));
+  const scenes = storyId
+    ? allScenes.filter((sc) => sc.session_id && sessionIds.has(sc.session_id))
+    : allScenes;
+  const sceneMap = new Map((overview.scenes || []).map((s) => [s.id, s]));
+  const chars = overview.characters || [];
+  const charMap = new Map(chars.map((c) => [c.id, c]));
+  const kps = overview.key_points || [];
+  const links = overview.scene_links || [];
+  const items = overview.items || [];
+  const alerts = overview.night_alerts || [];
+
+  const renderSceneBlock = (sc) => {
+    const scChars = (sc.character_ids || []).map((id) => charMap.get(id)).filter(Boolean);
+    const scKps = kps.filter((k) => k.scene_id === sc.id);
+    const outLinks = links.filter((l) => l.source_id === sc.id);
+    const scItems = items.filter((it) => it.scene_id === sc.id);
+    return `
+      <div class="scene-box">
+        <div class="scene-head">
+          <strong>Escena ${sc.scene_order || 1}: ${escapeHtml(sc.title)}</strong>
+          <span>
+            <span class="tag">${escapeHtml(sc.scene_type || "")}</span>
+            <span class="tag">${escapeHtml(sc.status || "")}</span>
+            ${sc.is_secret ? `<span class="tag tag-secret">SECRETO ST</span>` : ""}
+          </span>
+        </div>
+        ${sc.location ? `<div class="sub"><strong>Lugar:</strong> ${escapeHtml(sc.location)}</div>` : ""}
+        ${sc.mood_sensory ? `<div class="sub"><em>Ambiente:</em> ${escapeHtml(sc.mood_sensory)}</div>` : ""}
+        ${sc.objectives ? `<div class="sub"><strong>Objetivos:</strong> ${escapeHtml(sc.objectives)}</div>` : ""}
+        ${sc.complications ? `<div class="sub"><strong>Complicaciones:</strong> ${escapeHtml(sc.complications)}</div>` : ""}
+        ${sc.summary ? `<div class="sub" style="white-space:pre-line">${escapeHtml(sc.summary)}</div>` : ""}
+        ${sc.resolution ? `<div class="sub"><strong>Resolución:</strong> ${escapeHtml(sc.resolution)}</div>` : ""}
+        ${sc.secret_notes ? `<div class="secret-box"><strong>[SECRETO ST]</strong> ${escapeHtml(sc.secret_notes)}</div>` : ""}
+        ${scChars.length ? `<div class="sub"><strong>Presentes:</strong> ${scChars.map((c) => `${escapeHtml(c.name)} (${escapeHtml(c.clan || "—")}${c.is_secret ? ", SECRETO" : ""})`).join(" · ")}</div>` : ""}
+        ${scKps.length ? `
+          <div class="sub"><strong>Puntos clave / Pistas:</strong>
+            <ul>
+              ${scKps.map((k) => `<li><strong>[${escapeHtml(k.category)} · ${escapeHtml(k.visibility)}] ${escapeHtml(k.title)}</strong>${k.description ? `: ${escapeHtml(k.description)}` : ""}${k.secret_notes ? ` <span class="secret-inline">[SECRETO ST: ${escapeHtml(k.secret_notes)}]</span>` : ""}</li>`).join("")}
+            </ul>
+          </div>` : ""}
+        ${scItems.length ? `<div class="sub"><strong>Objetos / Reliquias:</strong> ${scItems.map((it) => `${escapeHtml(it.name)} (${escapeHtml(it.holder_name || "sin portador")})`).join(" · ")}</div>` : ""}
+        ${outLinks.length ? `
+          <div class="sub"><strong>Siguientes escenas (conexiones):</strong>
+            ${outLinks.map((l) => {
+              const tgt = sceneMap.get(l.target_id);
+              if (!tgt) return "";
+              return `<span class="tag">${escapeHtml(l.link_type || "Secuencia")} → ${escapeHtml(tgt.title)}${l.condition_text ? ` (${escapeHtml(l.condition_text)})` : ""}</span>`;
+            }).join(" ")}
+          </div>` : ""}
+      </div>`;
+  };
+
+  const renderSessionSection = (sess) => {
+    const linked = scenes.filter((sc) =>
+      sc.session_id ? sc.session_id === sess.id : sc.session_number === sess.session_number);
+    return `
+      <div class="session-block">
+        <h3>Sesión ${sess.session_number}: ${escapeHtml(sess.title)}${sess.is_secret ? ` <span class="tag tag-secret">SECRETO ST</span>` : ""}</h3>
+        <div class="meta-line">
+          ${sess.play_date ? `Fecha real: ${escapeHtml(sess.play_date)} · ` : ""}
+          ${sess.in_game_date ? `En juego: ${escapeHtml(sess.in_game_date)} · ` : ""}
+          ${sess.xp_awarded ? `PX: ${sess.xp_awarded}` : ""}
+        </div>
+        ${sess.recap ? `<p class="sub" style="white-space:pre-line"><strong>Resumen:</strong> ${escapeHtml(sess.recap)}</p>` : ""}
+        ${sess.secret_notes ? `<div class="secret-box"><strong>[SECRETO ST]</strong> ${escapeHtml(sess.secret_notes)}</div>` : ""}
+        ${linked.map(renderSceneBlock).join("") || `<div class="sub"><em>Sin escenas asignadas.</em></div>`}
+      </div>`;
+  };
+
+  const npcStats = chars.filter((c) => c.role !== "pc");
+  const titleSuffix = storyId && stories[0] ? ` — Partida ${stories[0].story_number}: ${stories[0].title}` : "";
+
+  const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Guion ST — ${escapeHtml(ch.title)}${escapeHtml(titleSuffix)}</title>
+    <style>
+      @page { size: A4; margin: 14mm; }
+      body { font-family: Georgia, "Times New Roman", serif; color: #191215; max-width: 820px; margin: 0 auto; padding: 18px 22px; line-height: 1.42; font-size: 9.5pt; }
+      .print-bar { text-align: right; margin-bottom: 12px; }
+      .print-bar button { padding: 6px 14px; font-size: 9.5pt; cursor: pointer; }
+      .cover { border-bottom: 2px solid #7f1d1d; padding-bottom: 10px; margin-bottom: 16px; }
+      .cover h1 { margin: 0 0 4px; color: #5b0f1b; font-size: 19pt; }
+      .warn-banner { background: #fef2f2; border: 1px solid #dc2626; color: #991b1b; padding: 6px 10px; font-size: 8.4pt; border-radius: 4px; margin-top: 8px; }
+      h2 { color: #6b1420; border-bottom: 1px solid #ccb8b3; padding-bottom: 2px; margin: 18px 0 8px; font-size: 13pt; }
+      h3 { color: #2b1d20; margin: 12px 0 4px; font-size: 11pt; }
+      .meta-line { font-size: 8.2pt; color: #5b4c4c; margin-bottom: 5px; }
+      .scene-box { border: 1px solid #d5c7c2; border-left: 3px solid #7f1d1d; border-radius: 4px; padding: 8px 10px; margin: 8px 0; break-inside: avoid; background: #fffdfd; }
+      .scene-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; border-bottom: 1px dashed #e5dad6; padding-bottom: 3px; margin-bottom: 4px; }
+      .sub { font-size: 8.8pt; margin-top: 3px; }
+      .tag { display: inline-block; font-size: 7.4pt; background: #f3ece9; border: 1px solid #d5c7c2; border-radius: 99px; padding: 1px 6px; margin-right: 3px; }
+      .tag-secret { background: #fee2e2; border-color: #ef4444; color: #991b1b; font-weight: 700; }
+      .secret-box { margin-top: 5px; padding: 5px 8px; background: #fef2f2; border-left: 3px solid #dc2626; color: #7f1d1d; font-size: 8.5pt; }
+      .secret-inline { color: #991b1b; font-weight: 600; }
+      .npc-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+      .npc-card { border: 1px solid #d5c7c2; padding: 7px 9px; border-radius: 4px; break-inside: avoid; font-size: 8.4pt; }
+      ul { margin: 3px 0 3px 18px; padding: 0; }
+      @media print { .print-bar { display: none; } body { padding: 0; } .page-break { page-break-before: always; } }
+    </style></head><body>
+    <div class="print-bar"><button onclick="window.print()">🖨 Imprimir Guion del Narrador / Guardar PDF</button></div>
+    <div class="cover">
+      <h1>${escapeHtml(ch.title)}${escapeHtml(titleSuffix)}</h1>
+      <div>${escapeHtml(editionLabel(ed))} · ${escapeHtml(ch.setting || "")}${ch.in_game_date ? ` · ${escapeHtml(ch.in_game_date)}` : ""} · Noche ${ch.night_count || 1}</div>
+      <div class="warn-banner"><strong>DOCUMENTO CONFIDENCIAL DEL NARRADOR (INCLUYE SECRETOS).</strong> No compartir con los jugadores. Para jugadores usa el Dossier sin spoilers.</div>
+    </div>
+
+    ${alerts.length ? `
+      <h2>Alertas Programadas del Reloj Nocturno</h2>
+      <ul>
+        ${alerts.map((a) => `<li><strong>${escapeHtml(a.target_time)}${a.target_night ? ` (Noche ${a.target_night})` : " (cualquier noche)"}</strong> — ${escapeHtml(a.title)} [${escapeHtml(a.category)}]${a.notes ? `: ${escapeHtml(a.notes)}` : ""}</li>`).join("")}
+      </ul>` : ""}
+
+    ${stories.length ? stories.map((st) => {
+      const stSessions = sessions.filter((s) => s.story_id === st.id);
+      return `
+        <h2>Partida ${st.story_number}: ${escapeHtml(st.title)} (${escapeHtml(st.status || "En curso")})</h2>
+        ${st.synopsis ? `<p>${escapeHtml(st.synopsis)}</p>` : ""}
+        ${st.secret_notes ? `<div class="secret-box"><strong>[SECRETO ST]</strong> ${escapeHtml(st.secret_notes)}</div>` : ""}
+        ${stSessions.map(renderSessionSection).join("")}`;
+    }).join("") : ""}
+
+    ${(() => {
+      if (storyId) return "";
+      const assigned = new Set(stories.flatMap((st) => sessions.filter((s) => s.story_id === st.id).map((s) => s.id)));
+      const orphans = sessions.filter((s) => !assigned.has(s.id));
+      const unassignedScenes = scenes.filter((sc) => !sc.session_id);
+      return (orphans.length ? `<h2>Sesiones sin partida asignada</h2>${orphans.map(renderSessionSection).join("")}` : "")
+        + (unassignedScenes.length ? `<h2>Escenas sin sesión asignada</h2>${unassignedScenes.map(renderSceneBlock).join("")}` : "");
+    })()}
+
+    ${npcStats.length ? `
+      <h2 class="page-break">Fichas Rápidas de PNJs y Antagonistas (${npcStats.length})</h2>
+      <div class="npc-grid">
+        ${npcStats.map((c) => {
+          const disc = (c.disciplines || []).map((d) => `${escapeHtml(d.name)} ${d.level}`).join(", ");
+          return `
+            <div class="npc-card">
+              <div><strong>${escapeHtml(c.name)}</strong>${c.is_secret ? ` <span class="tag tag-secret">SECRETO</span>` : ""}</div>
+              <div style="color:#555">${escapeHtml(c.clan || "—")} · ${escapeHtml(c.sect || "—")} · Gen. ${escapeHtml(c.generation || "—")} · Amenaza: ${escapeHtml(c.threat_level || "Media")}</div>
+              <div><strong>Salud:</strong> ${c.health_max} · <strong>Vol.:</strong> ${c.willpower_max} · ${ed === "V5" ? `<strong>Ansia:</strong> ${c.hunger ?? 1}` : `<strong>Sangre:</strong> ${c.blood_pool ?? 0}/${c.blood_pool_max ?? 10}`} · <strong>Reserva rápida:</strong> ${c.quick_pool || 5}</div>
+              ${disc ? `<div><strong>Disciplinas:</strong> ${disc}</div>` : ""}
+              ${c.motivations ? `<div><strong>Motivación:</strong> ${escapeHtml(c.motivations)}</div>` : ""}
+              ${c.secret_notes ? `<div class="secret-inline">[SECRETO ST: ${escapeHtml(c.secret_notes)}]</div>` : ""}
+            </div>`;
+        }).join("")}
+      </div>` : ""}
+
+    ${items.length ? `
+      <h2>Objetos Clave y Reliquias (${items.length})</h2>
+      <ul>
+        ${items.map((it) => `<li><strong>${escapeHtml(it.name)}</strong> [${escapeHtml(it.item_type)} · ${escapeHtml(it.status)}] — Portador: ${escapeHtml(it.holder_name || "Sin portador")}${it.secret_notes ? ` <span class="secret-inline">[SECRETO ST: ${escapeHtml(it.secret_notes)}]</span>` : ""}</li>`).join("")}
+      </ul>` : ""}
+
+    <footer style="margin-top:20px;text-align:center;font-size:7.6pt;color:#888;border-top:1px solid #d5c7c2;padding-top:6px">
+      Guion del Narrador · Noctis Codex · Uso exclusivo ST
+    </footer>
+  </body></html>`;
+
+  const win = window.open("", "_blank", "width=940,height=820");
+  if (!win) return false;
+  win.document.write(html);
+  win.document.close();
+  return true;
+}

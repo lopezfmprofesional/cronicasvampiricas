@@ -11,6 +11,9 @@ import {
 import { openCharacterSheetModal } from "./sheet.js";
 
 let placingPin = false;
+let placingZone = false;
+let showPinsLayer = true;
+let showZonesLayer = true;
 
 function masqBadgeClass(status) {
   if (status === "Segura") return "badge-emerald";
@@ -82,19 +85,37 @@ export function renderDomainsView(container, ctx) {
 
     ${chronicle.map_image_url ? `
       <section class="card card-gold" style="margin-bottom:18px;padding:12px">
-        <div class="card-header" style="margin-bottom:8px">
+        <div class="card-header" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
           <h3>Mapa de ${escapeHtml(chronicle.title)}</h3>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+            <label class="badge" style="cursor:pointer;display:flex;align-items:center;gap:4px">
+              <input type="checkbox" id="chk-layer-zones" ${showZonesLayer ? "checked" : ""} /> Zonas (${(ctx.state.overview.map_zones || []).length})
+            </label>
+            <label class="badge" style="cursor:pointer;display:flex;align-items:center;gap:4px">
+              <input type="checkbox" id="chk-layer-pins" ${showPinsLayer ? "checked" : ""} /> Pines (${(ctx.state.overview.map_pins || []).length})
+            </label>
+            <button class="btn btn-xs ${placingZone ? "btn-crimson" : ""}" id="btn-toggle-zone">
+              ${placingZone ? "✕ Cancelar zona" : "⭕ Colocar zona"}
+            </button>
             <button class="btn btn-xs ${placingPin ? "btn-crimson" : "btn-gold"}" id="btn-toggle-pin">
-              ${placingPin ? "✕ Cancelar pin (haz clic en el mapa)" : "📍 Colocar pin"}
+              ${placingPin ? "✕ Cancelar pin" : "📍 Colocar pin"}
             </button>
             <button class="btn btn-xs btn-ghost" id="btn-zoom-map">⤢ Ampliar</button>
           </div>
         </div>
         <div class="chronicle-map-wrap">
-          <div class="map-stage ${placingPin ? "placing" : ""}" id="map-stage">
+          <div class="map-stage ${placingPin || placingZone ? "placing" : ""}" id="map-stage">
             <img src="${escapeHtml(chronicle.map_image_url)}" alt="Mapa de la crónica" id="chronicle-map-img" class="chronicle-map-img" />
-            ${(ctx.state.overview.map_pins || [])
+            ${showZonesLayer ? (ctx.state.overview.map_zones || [])
+              .filter((z) => !ctx.state.hideSecrets || !z.is_secret)
+              .map((z) => `
+                <button type="button" class="map-zone ${z.is_secret ? "secret" : ""}"
+                        data-zone-id="${z.id}"
+                        style="left:${z.x_pct}%;top:${z.y_pct}%;width:${(z.radius_pct || 12) * 2}%;aspect-ratio:1/1;--zone-color:${escapeHtml(z.color || "#e11d48")}"
+                        title="${escapeHtml(z.label)}${z.notes ? `: ${escapeHtml(z.notes)}` : ""}">
+                  <span class="map-zone-label">${escapeHtml(z.label)}</span>
+                </button>`).join("") : ""}
+            ${showPinsLayer ? (ctx.state.overview.map_pins || [])
               .filter((p) => !ctx.state.hideSecrets || !p.is_secret)
               .map((p) => `
                 <button type="button" class="map-pin ${p.is_secret ? "secret" : ""}"
@@ -103,7 +124,7 @@ export function renderDomainsView(container, ctx) {
                         title="${escapeHtml(p.label)} (${escapeHtml(p.pin_type)})">
                   <span class="map-pin-dot"></span>
                   <span class="map-pin-label">${escapeHtml(p.label)}</span>
-                </button>`).join("")}
+                </button>`).join("") : ""}
           </div>
         </div>
       </section>` : ""}
@@ -142,20 +163,49 @@ export function renderDomainsView(container, ctx) {
     }
   });
 
+  container.querySelector("#chk-layer-zones")?.addEventListener("change", (e) => {
+    showZonesLayer = e.target.checked;
+    renderDomainsView(container, ctx);
+  });
+  container.querySelector("#chk-layer-pins")?.addEventListener("change", (e) => {
+    showPinsLayer = e.target.checked;
+    renderDomainsView(container, ctx);
+  });
+
   container.querySelector("#btn-toggle-pin")?.addEventListener("click", () => {
     placingPin = !placingPin;
+    if (placingPin) placingZone = false;
+    renderDomainsView(container, ctx);
+  });
+
+  container.querySelector("#btn-toggle-zone")?.addEventListener("click", () => {
+    placingZone = !placingZone;
+    if (placingZone) placingPin = false;
     renderDomainsView(container, ctx);
   });
 
   container.querySelector("#map-stage")?.addEventListener("click", (ev) => {
-    if (ev.target.closest("[data-pin-id]")) return;
-    if (!placingPin) return;
+    if (ev.target.closest("[data-pin-id]") || ev.target.closest("[data-zone-id]")) return;
+    if (!placingPin && !placingZone) return;
     const img = container.querySelector("#chronicle-map-img");
     const rect = img.getBoundingClientRect();
     const xPct = Math.round(Math.max(0, Math.min(100, ((ev.clientX - rect.left) / rect.width) * 100)) * 10) / 10;
     const yPct = Math.round(Math.max(0, Math.min(100, ((ev.clientY - rect.top) / rect.height) * 100)) * 10) / 10;
-    placingPin = false;
-    openPinModal(ctx, null, xPct, yPct, () => renderDomainsView(container, ctx));
+    if (placingZone) {
+      placingZone = false;
+      openZoneModal(ctx, null, xPct, yPct, () => renderDomainsView(container, ctx));
+    } else {
+      placingPin = false;
+      openPinModal(ctx, null, xPct, yPct, () => renderDomainsView(container, ctx));
+    }
+  });
+
+  container.querySelectorAll("[data-zone-id]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const zone = (ctx.state.overview.map_zones || []).find((z) => z.id === Number(btn.dataset.zoneId));
+      if (zone) openZoneModal(ctx, zone, zone.x_pct, zone.y_pct, () => renderDomainsView(container, ctx));
+    });
   });
 
   container.querySelectorAll("[data-pin-id]").forEach((btn) => {
@@ -311,6 +361,7 @@ function openDomainModal(ctx, existing = null) {
   });
 }
 
+
 function openPinModal(ctx, existing, xPct, yPct, onDone) {
   const isEdit = Boolean(existing);
   const p = existing || {
@@ -411,6 +462,109 @@ function openPinModal(ctx, existing, xPct, yPct, onDone) {
           await ctx.reloadOverview();
           onDone();
           ctx.showToast("Pin guardado en el mapa.", "success");
+        } catch (err) {
+          ctx.showToast(err.message, "error");
+        }
+      });
+    },
+  });
+}
+
+function openZoneModal(ctx, existing = null, xPct = 50, yPct = 50, onDone = () => {}) {
+  const isEdit = Boolean(existing);
+  const domains = ctx.state.overview?.domains || [];
+  const z = existing || {
+    label: "",
+    x_pct: xPct,
+    y_pct: yPct,
+    radius_pct: 12,
+    color: "#e11d48",
+    domain_id: "",
+    notes: "",
+    is_secret: false,
+  };
+
+  ctx.openModal(isEdit ? `Zona: ${z.label}` : "Nueva zona de dominio", `
+    <form id="zone-form" class="form-grid">
+      <div class="field form-full">
+        <label>Nombre de la zona *</label>
+        <input id="zn-label" required value="${escapeHtml(z.label)}" placeholder="Ej: Territorio Brujah, Coto del Palacio…" />
+      </div>
+      <div class="field">
+        <label>Radio (% del mapa): <strong id="zn-rad-val">${z.radius_pct || 12}%</strong></label>
+        <input id="zn-rad" type="range" min="3" max="45" step="1" value="${z.radius_pct || 12}" />
+      </div>
+      <div class="field">
+        <label>Color</label>
+        <select id="zn-color">
+          <option value="#e11d48" ${z.color === "#e11d48" ? "selected" : ""}>Carmesí (Peligro / Sabbat / SI)</option>
+          <option value="#c8a055" ${z.color === "#c8a055" ? "selected" : ""}>Dorado (Camarilla / Elíseo)</option>
+          <option value="#34d399" ${z.color === "#34d399" ? "selected" : ""}>Esmeralda (Anarquista / Coterie)</option>
+          <option value="#a78bfa" ${z.color === "#a78bfa" ? "selected" : ""}>Violeta (Místico / Tremere)</option>
+          <option value="#38bdf8" ${z.color === "#38bdf8" ? "selected" : ""}>Azul (Neutral / Caza)</option>
+        </select>
+      </div>
+      <div class="field form-full">
+        <label>Vincular a dominio / feudo (opcional)</label>
+        <select id="zn-dom">
+          <option value="">— Ninguno —</option>
+          ${domains.map((d) => `<option value="${d.id}" ${Number(z.domain_id) === d.id ? "selected" : ""}>${escapeHtml(d.name)}</option>`).join("")}
+        </select>
+      </div>
+      <div class="field form-full">
+        <label>Notas</label>
+        <textarea id="zn-notes" rows="2">${escapeHtml(z.notes || "")}</textarea>
+      </div>
+      <div class="field form-full">
+        <label class="checkbox-row">
+          <input type="checkbox" id="zn-secret" ${z.is_secret ? "checked" : ""} />
+          <span>Ocultar en Modo Pantalla y en /mesa</span>
+        </label>
+      </div>
+      <div class="form-footer form-full" style="justify-content:space-between">
+        <div>${isEdit ? `<button type="button" class="btn btn-danger" id="zn-del">Eliminar zona</button>` : ""}</div>
+        <div style="display:flex;gap:8px">
+          <button type="button" class="btn" id="zn-cancel">Cancelar</button>
+          <button type="submit" class="btn btn-crimson">${isEdit ? "Guardar" : "Crear zona"}</button>
+        </div>
+      </div>
+    </form>`, {
+    onMount: (root) => {
+      root.querySelector("#zn-rad").addEventListener("input", (e) => {
+        root.querySelector("#zn-rad-val").textContent = `${e.target.value}%`;
+      });
+      root.querySelector("#zn-cancel").addEventListener("click", ctx.closeModal);
+      root.querySelector("#zn-del")?.addEventListener("click", async () => {
+        if (!confirm(`¿Eliminar la zona “${z.label}”?`)) return;
+        try {
+          await ctx.api.deleteMapZone(z.id);
+          ctx.closeModal();
+          await ctx.reloadOverview();
+          onDone();
+        } catch (err) {
+          ctx.showToast(err.message, "error");
+        }
+      });
+      root.querySelector("#zone-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const did = root.querySelector("#zn-dom").value;
+        const payload = {
+          label: root.querySelector("#zn-label").value.trim(),
+          radius_pct: Number(root.querySelector("#zn-rad").value) || 12,
+          color: root.querySelector("#zn-color").value,
+          domain_id: did ? Number(did) : null,
+          notes: root.querySelector("#zn-notes").value.trim(),
+          is_secret: root.querySelector("#zn-secret").checked,
+          x_pct: z.x_pct,
+          y_pct: z.y_pct,
+        };
+        try {
+          if (isEdit) await ctx.api.updateMapZone(z.id, payload);
+          else await ctx.api.createMapZone(ctx.state.activeChronicleId, payload);
+          ctx.closeModal();
+          await ctx.reloadOverview();
+          onDone();
+          ctx.showToast("Zona guardada en el mapa.", "success");
         } catch (err) {
           ctx.showToast(err.message, "error");
         }

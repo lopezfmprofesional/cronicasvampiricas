@@ -1131,11 +1131,112 @@ NPC_TEMPLATES.V5.push(..._buildExtraAnimalsAndFoes("V5"));
 NPC_TEMPLATES.V20.push(..._buildExtraAnimalsAndFoes("V20"));
 NPC_TEMPLATES.VDA20.push(..._buildExtraAnimalsAndFoes("VDA20"));
 
+export const GROUP_PRESETS = {
+  V5: [
+    {
+      id: "grp_v5_si_squad",
+      label: "Escuadra de la Segunda Inquisición",
+      tag: "segunda-inquisicion",
+      rel_type: "Aliado",
+      rel_label: "Mismo pelotón táctico",
+      description: "Unidad operativa con oficial, dos asaltantes y apoyo de vigilancia.",
+      members: [
+        { role: "antagonist", title: "Comandante táctico", clan: "Mortal / SI", sect: "Segunda Inquisición", threat_level: "Alta", health_max: 7, willpower_max: 7, quick_pool: 7, concept: "Oficial de campo con armadura ligera y munición incendiaria" },
+        { role: "antagonist", title: "Tirador / Francotirador", clan: "Mortal / SI", sect: "Segunda Inquisición", threat_level: "Media", health_max: 6, willpower_max: 6, quick_pool: 6, concept: "Especialista en sensores térmicos y rifle de precisión" },
+        { role: "antagonist", title: "Asaltante", clan: "Mortal / SI", sect: "Segunda Inquisición", threat_level: "Media", health_max: 6, willpower_max: 5, quick_pool: 6, concept: "Agente de choque armado con escopeta y granadas cegadoras" },
+        { role: "antagonist", title: "Asaltante", clan: "Mortal / SI", sect: "Segunda Inquisición", threat_level: "Media", health_max: 6, willpower_max: 5, quick_pool: 6, concept: "Agente de choque armado con subfusil y estacas" },
+      ],
+    },
+    {
+      id: "grp_v5_anarch_coterie",
+      label: "Coterie Anarquista rival",
+      tag: "anarquistas",
+      rel_type: "Coterie",
+      rel_label: "Coterie rival",
+      description: "Tres Vástagos jóvenes que disputan el territorio callejero.",
+      members: [
+        { role: "npc", title: "Líder Brujah", clan: "Brujah", sect: "Anarquista", generation: "12.ª", threat_level: "Media", health_max: 7, willpower_max: 6, hunger: 2, blood_potency: 1, quick_pool: 7, disciplines: [{ name: "Potencia", level: 2 }, { name: "Celeridad", level: 2 }], concept: "Agitador carismático del barrio" },
+        { role: "npc", title: "Explorador Gangrel", clan: "Gangrel", sect: "Anarquista", generation: "12.ª", threat_level: "Media", health_max: 7, willpower_max: 5, hunger: 2, blood_potency: 1, quick_pool: 6, disciplines: [{ name: "Protean", level: 2 }, { name: "Fortaleza", level: 1 }], concept: "Rastreador urbano que vigila el perímetro" },
+        { role: "npc", title: "Espía Nosferatu", clan: "Nosferatu", sect: "Anarquista", generation: "13.ª", threat_level: "Baja", health_max: 6, willpower_max: 6, hunger: 1, blood_potency: 1, quick_pool: 6, disciplines: [{ name: "Ofuscación", level: 2 }, { name: "Animalismo", level: 1 }], concept: "Informante y técnico de cámaras callejeras" },
+      ],
+    },
+    {
+      id: "grp_v5_elysium_court",
+      label: "Séquito del Elíseo (Camarilla)",
+      tag: "eliseo",
+      rel_type: "Aliado",
+      rel_label: "Corte del Elíseo",
+      description: "Acompañamiento social de un Príncipe o Senescal.",
+      members: [
+        { role: "npc", title: "Arpía", clan: "Toreador", sect: "Camarilla", generation: "10.ª", threat_level: "Media", health_max: 6, willpower_max: 7, hunger: 1, blood_potency: 2, quick_pool: 7, disciplines: [{ name: "Presencia", level: 3 }, { name: "Auspex", level: 2 }], concept: "Cronista implacable de favores y humillaciones" },
+        { role: "npc", title: "Sabueso", clan: "Ventrue", sect: "Camarilla", generation: "10.ª", threat_level: "Alta", health_max: 7, willpower_max: 6, hunger: 1, blood_potency: 2, quick_pool: 8, disciplines: [{ name: "Dominación", level: 2 }, { name: "Fortaleza", level: 3 }], concept: "Guardaespaldas silencioso del Príncipe" },
+        { role: "npc", title: "Ghoul Mayordomo", clan: "Ghoul", sect: "Camarilla", generation: "Ghoul", threat_level: "Baja", health_max: 5, willpower_max: 5, hunger: 0, blood_potency: 0, quick_pool: 5, concept: "Sirviente leal encargado de los recibimientos y los recipientes" },
+      ],
+    },
+  ],
+  V20: [
+    {
+      id: "grp_v20_sabbat_pack",
+      label: "Manada de Sabbat",
+      tag: "manada-sabbat",
+      rel_type: "Coterie",
+      rel_label: "Vinculum de manada",
+      description: "Ductus, Sacerdote de Manada y dos templarios de choque.",
+      members: [
+        { role: "antagonist", title: "Ductus Lasombra", clan: "Lasombra", sect: "Sabbat", generation: "9.ª", threat_level: "Alta", health_max: 7, willpower_max: 8, blood_pool: 12, blood_pool_max: 14, quick_pool: 8, disciplines: [{ name: "Obtenebración", level: 3 }, { name: "Dominación", level: 2 }], concept: "Líder despiadado de la manada" },
+        { role: "antagonist", title: "Sacerdote Tzimisce", clan: "Tzimisce", sect: "Sabbat", generation: "10.ª", threat_level: "Alta", health_max: 7, willpower_max: 7, blood_pool: 11, blood_pool_max: 13, quick_pool: 7, disciplines: [{ name: "Vicisitud", level: 3 }, { name: "Auspex", level: 2 }], concept: "Guardián de los ritae y la Vaulderie" },
+        { role: "antagonist", title: "Paladín Brujah Antitribu", clan: "Brujah", sect: "Sabbat", generation: "11.ª", threat_level: "Media", health_max: 7, willpower_max: 6, blood_pool: 10, blood_pool_max: 12, quick_pool: 7, disciplines: [{ name: "Potencia", level: 2 }, { name: "Celeridad", level: 2 }], concept: "Combatiente frenético de vanguardia" },
+      ],
+    },
+    {
+      id: "grp_v20_swat_team",
+      label: "Equipo táctico / Cazadores",
+      tag: "cazadores",
+      rel_type: "Aliado",
+      rel_label: "Equipo táctico",
+      description: "Líder, escudero táctico y especialista en vigilancia.",
+      members: [
+        { role: "antagonist", title: "Sargento de asalto", clan: "Mortal / SI", sect: "Mortal", threat_level: "Media", health_max: 7, willpower_max: 6, blood_pool: 10, blood_pool_max: 10, quick_pool: 6, concept: "Veterano armado con subfusil y chaleco" },
+        { role: "antagonist", title: "Agente táctico", clan: "Mortal / SI", sect: "Mortal", threat_level: "Media", health_max: 7, willpower_max: 5, blood_pool: 10, blood_pool_max: 10, quick_pool: 6, concept: "Asalto con escopeta de cartuchos incendiarios" },
+        { role: "antagonist", title: "Técnico de comunicaciones", clan: "Mortal / SI", sect: "Mortal", threat_level: "Baja", health_max: 7, willpower_max: 5, blood_pool: 10, blood_pool_max: 10, quick_pool: 5, concept: "Controla cámaras, drones y radio" },
+      ],
+    },
+  ],
+  VDA20: [
+    {
+      id: "grp_vda20_inq_patrol",
+      label: "Patrulla de la Inquisición",
+      tag: "inquisicion",
+      rel_type: "Aliado",
+      rel_label: "Orden religiosa",
+      description: "Inquisidor, dos soldados de fe y un explorador.",
+      members: [
+        { role: "antagonist", title: "Inquisidor", clan: "Mortal / Inquisición", sect: "Inquisición / Iglesia", threat_level: "Alta", health_max: 7, willpower_max: 8, blood_pool: 10, blood_pool_max: 10, quick_pool: 7, disciplines: [{ name: "Fe Verdadera", level: 2 }], concept: "Clérigo fanático implacable contra la herejía" },
+        { role: "antagonist", title: "Hombre de armas", clan: "Mortal / Inquisición", sect: "Inquisición / Iglesia", threat_level: "Media", health_max: 7, willpower_max: 5, blood_pool: 10, blood_pool_max: 10, quick_pool: 6, concept: "Soldado con cota de malla, antorcha y espada" },
+        { role: "antagonist", title: "Ballestero", clan: "Mortal / Inquisición", sect: "Inquisición / Iglesia", threat_level: "Media", health_max: 7, willpower_max: 5, blood_pool: 10, blood_pool_max: 10, quick_pool: 6, concept: "Tirador con ballesta pesada y virotes consagrados" },
+      ],
+    },
+    {
+      id: "grp_vda20_noble_retinue",
+      label: "Séquito nobiliario medieval",
+      tag: "sequito-feudal",
+      rel_type: "Aliado",
+      rel_label: "Vasallos jurados",
+      description: "Señor Ventrue/Lasombra con su caballero escolta y escudero.",
+      members: [
+        { role: "npc", title: "Barón de la Noche", clan: "Ventrue", sect: "Altos Clanes", generation: "8.ª", threat_level: "Alta", health_max: 7, willpower_max: 8, blood_pool: 14, blood_pool_max: 15, quick_pool: 8, disciplines: [{ name: "Dominación", level: 3 }, { name: "Presencia", level: 3 }], concept: "Noble arrogante que reclama derechos feudales" },
+        { role: "npc", title: "Caballero de escolta", clan: "Ghoul", sect: "Altos Clanes", generation: "Ghoul", threat_level: "Media", health_max: 7, willpower_max: 6, blood_pool: 10, blood_pool_max: 10, quick_pool: 7, concept: "Guerrero veterano con armadura y mandoble" },
+        { role: "npc", title: "Heraldo / Escriba", clan: "Ghoul", sect: "Altos Clanes", generation: "Ghoul", threat_level: "Baja", health_max: 7, willpower_max: 5, blood_pool: 10, blood_pool_max: 10, quick_pool: 5, concept: "Porta cartas lacradas y conoce la etiqueta de la corte" },
+      ],
+    },
+  ],
+};
+
 // ---------------------------------------------------------------------------
 // Modal reutilizable de Masillas / PNJs rápidos (invocación por lotes)
 // ---------------------------------------------------------------------------
 
-export async function openQuickNpcModal(ctx, { addToCombat = false } = {}) {
+export async function openQuickNpcModal(ctx, { addToCombat = false, initialMode = "single" } = {}) {
   const edition = getEdition();
   let customRows = [];
   try {
@@ -1159,13 +1260,126 @@ export async function openQuickNpcModal(ctx, { addToCombat = false } = {}) {
   }));
 
   const buildList = () => [...mapCustom(), ...(NPC_TEMPLATES[edition] || NPC_TEMPLATES.V5)];
+  let mode = initialMode === "group" ? "group" : "single";
   let activeCat = "";
   let search = "";
   let qty = 1;
   let nameStyle = "generic"; // "generic" | "named"
   let joinCombat = Boolean(addToCombat);
 
+  const renderGroupMode = (root) => {
+    const groups = GROUP_PRESETS[edition] || GROUP_PRESETS.V5;
+    root.innerHTML = `
+      <div class="segmented-bar" style="display:flex;gap:6px;margin-bottom:12px">
+        <button type="button" class="btn btn-sm" id="qn-mode-single">👤 Un PNJ / Masilla</button>
+        <button type="button" class="btn btn-sm btn-crimson" id="qn-mode-group">👥 Grupo / Escuadra entera</button>
+      </div>
+      <div class="muted" style="font-size:0.82rem;margin-bottom:10px">
+        Crea en 1 clic varios PNJs/antagonistas conectados automáticamente con relaciones iniciales (<code>Coterie</code>/<code>Aliado</code>) y una etiqueta <code>#tag</code> común.
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">
+        <label class="checkbox-row" style="font-size:0.82rem">
+          <input type="checkbox" id="qn-combat" ${joinCombat ? "checked" : ""} />
+          <span>Añadir todos directamente a <strong>Combate y Turnos</strong></span>
+        </label>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:10px;max-height:54vh;overflow-y:auto;padding-right:4px">
+        ${groups.map((g) => `
+          <div class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:8px">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">
+              <div>
+                <div class="badges" style="margin-bottom:4px">
+                  <span class="badge badge-gold">${g.members.length} miembros</span>
+                  <span class="badge">#${escapeHtml(g.tag)}</span>
+                  <span class="badge badge-violet">${escapeHtml(g.rel_type)}</span>
+                </div>
+                <strong>${escapeHtml(g.label)}</strong>
+                <div class="muted" style="font-size:0.8rem">${escapeHtml(g.description)}</div>
+              </div>
+              <button type="button" class="btn btn-sm btn-crimson" data-spawn-group="${g.id}">⚡ Crear grupo (${g.members.length})</button>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              ${g.members.map((m) => `<span class="badge" style="font-size:0.72rem">${escapeHtml(m.title)} (${escapeHtml(m.clan)})</span>`).join("")}
+            </div>
+          </div>`).join("")}
+      </div>`;
+
+    root.querySelector("#qn-mode-single").addEventListener("click", () => { mode = "single"; renderModal(root); });
+    root.querySelector("#qn-combat").addEventListener("change", (e) => { joinCombat = e.target.checked; });
+    root.querySelectorAll("[data-spawn-group]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const g = groups.find((x) => x.id === btn.dataset.spawnGroup);
+        if (!g) return;
+        btn.disabled = true;
+        try {
+          const created = [];
+          const usedNames = new Set((ctx.state.overview?.characters || []).map((c) => c.name));
+          for (const m of g.members) {
+            let pName = pickRandomName(edition);
+            let tries = 0;
+            while (usedNames.has(`${pName} (${m.title})`) && tries < 10) {
+              pName = pickRandomName(edition);
+              tries += 1;
+            }
+            const fullName = `${pName} (${m.title})`;
+            usedNames.add(fullName);
+            const ch = await ctx.api.createCharacter(ctx.state.activeChronicleId, {
+              name: fullName,
+              role: m.role || "npc",
+              clan: m.clan || "",
+              sect: m.sect || "",
+              generation: m.generation || "",
+              threat_level: m.threat_level || "Media",
+              concept: m.concept || "",
+              health_max: m.health_max || 7,
+              willpower_max: m.willpower_max || 6,
+              hunger: m.hunger ?? 0,
+              blood_potency: m.blood_potency ?? 0,
+              blood_pool: m.blood_pool ?? 10,
+              blood_pool_max: m.blood_pool_max ?? 10,
+              quick_pool: m.quick_pool || 5,
+              disciplines: m.disciplines || [],
+              tags: g.tag,
+            });
+            created.push(ch);
+            if (joinCombat) {
+              await ctx.api.createCombatEntry(ctx.state.activeChronicleId, {
+                character_id: ch.id,
+                initiative: 0,
+              });
+            }
+          }
+          // Crear relaciones iniciales en estrella desde el líder
+          if (created.length >= 2) {
+            const leader = created[0];
+            for (let i = 1; i < created.length; i++) {
+              await ctx.api.createRelationship(ctx.state.activeChronicleId, {
+                source_id: leader.id,
+                target_id: created[i].id,
+                rel_type: g.rel_type || "Aliado",
+                label: g.rel_label || g.label,
+                strength: 3,
+                bidirectional: true,
+              });
+            }
+          }
+          ctx.closeModal();
+          await ctx.reloadOverview();
+          ctx.renderActiveView();
+          ctx.showToast(`Grupo «${g.label}» creado (${created.length} miembros + relaciones).`, "success");
+        } catch (err) {
+          ctx.showToast(err.message, "error");
+          btn.disabled = false;
+        }
+      });
+    });
+  };
+
   const renderModal = (root) => {
+    if (mode === "group") {
+      renderGroupMode(root);
+      return;
+    }
     const list = buildList();
     const q = search.trim().toLowerCase();
     const filtered = list.filter((tpl) => {
@@ -1201,6 +1415,10 @@ export async function openQuickNpcModal(ctx, { addToCombat = false } = {}) {
       : `<div class="empty-state" style="padding:20px"><p>No hay masillas que coincidan con ese filtro.</p></div>`;
 
     root.innerHTML = `
+      <div class="segmented-bar" style="display:flex;gap:6px;margin-bottom:10px">
+        <button type="button" class="btn btn-sm btn-crimson" id="qn-mode-single">👤 Un PNJ / Masilla</button>
+        <button type="button" class="btn btn-sm" id="qn-mode-group">👥 Grupo / Escuadra entera</button>
+      </div>
       <div class="toolbar" style="margin-bottom:10px">
         <input type="search" id="qn-search" placeholder="Buscar: guardia, vampiro, lobo, espectro..." value="${escapeHtml(search)}" style="min-width:200px;flex:1" />
         <select id="qn-cat">
@@ -1226,6 +1444,7 @@ export async function openQuickNpcModal(ctx, { addToCombat = false } = {}) {
         ${cards}
       </div>`;
 
+    root.querySelector("#qn-mode-group")?.addEventListener("click", () => { mode = "group"; renderModal(root); });
     root.querySelector("#qn-search").addEventListener("input", (e) => {
       search = e.target.value;
       renderModal(root);

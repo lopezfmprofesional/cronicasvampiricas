@@ -21,7 +21,9 @@ import {
   exportChronicleMarkdown,
   printMarkdownPreview,
   printPlayerDossier,
+  printStorytellerScript,
 } from "../export_md.js";
+import { openDistributeXpModal } from "../trash_stats.js";
 import { exportSceneMarkdown, exportScenesMarkdown, openImportScenesMdModal } from "../md_io.js";
 import { renderTagChips } from "../tags.js";
 
@@ -127,6 +129,7 @@ export function renderScenesView(container, ctx) {
           </div>
           <div class="card-actions" style="flex-wrap:wrap">
             <button class="btn btn-xs btn-crimson" data-add-scene-to="${sess.id}" title="Añadir escena a esta sesión">+ Escena</button>
+            <button class="btn btn-xs btn-gold" data-dist-xp="${sess.id}" title="Repartir PX a la coterie desde esta sesión">⚡ Repartir PX</button>
             <button class="btn btn-xs" data-sess-md="${sess.id}" title="Exportar sesión a Markdown">📄 MD</button>
             <button class="icon-btn" data-edit-sess="${sess.id}" title="Editar sesión">✎</button>
             <button class="icon-btn" data-del-sess="${sess.id}" title="Eliminar sesión">🗑</button>
@@ -207,6 +210,7 @@ export function renderScenesView(container, ctx) {
             </div>
             <div class="card-actions" style="flex-wrap:wrap">
               <button class="btn btn-xs btn-gold" data-add-session-to="${st.id}" title="Añadir sesión dentro de esta partida">+ Sesión</button>
+              <button class="btn btn-xs" data-story-script="${st.id}" title="Imprimir Guion del Narrador (con secretos) de esta partida">📜 Guion ST</button>
               <button class="icon-btn" data-edit-story="${st.id}" title="Editar partida">✎</button>
               <button class="icon-btn" data-del-story="${st.id}" title="Eliminar partida">🗑</button>
             </div>
@@ -278,6 +282,7 @@ export function renderScenesView(container, ctx) {
         <button class="btn btn-sm" id="btn-export-scenes-md" title="Exportar escenas visibles a Markdown">📤 Escenas MD</button>
         <button class="btn btn-sm" id="btn-import-scenes-md" title="Importar escenas desde archivo o plantilla Markdown">📥 Importar Escenas MD</button>
         <button class="btn btn-sm" id="btn-dossier-pj" title="Generar dossier PDF para jugadores (sin secretos)">📕 Dossier PJ</button>
+        <button class="btn btn-sm" id="btn-storyteller-script" title="Imprimir Guion completo del Narrador (con secretos)">📜 Guion ST</button>
         <button class="btn btn-sm" id="btn-export-chron-md" title="Exportar resumen completo en Markdown">📄 Crónica MD</button>
         <button class="btn btn-sm" id="btn-print-chron" title="Vista imprimible / PDF">🖨 Imprimir</button>
         <button class="btn btn-crimson" id="btn-new-story">+ Nueva partida</button>
@@ -350,6 +355,11 @@ export function renderScenesView(container, ctx) {
 
   container.querySelector("#btn-dossier-pj")?.addEventListener("click", () => {
     const ok = printPlayerDossier(ctx.state.overview);
+    if (!ok) ctx.showToast("El navegador bloqueó la ventana de impresión.", "error");
+  });
+
+  container.querySelector("#btn-storyteller-script")?.addEventListener("click", () => {
+    const ok = printStorytellerScript(ctx.state.overview, viewFilter.storyId ? Number(viewFilter.storyId) : null);
     if (!ok) ctx.showToast("El navegador bloqueó la ventana de impresión.", "error");
   });
 
@@ -465,6 +475,12 @@ export function renderScenesView(container, ctx) {
   container.querySelectorAll("[data-add-session-to]").forEach((btn) => {
     btn.addEventListener("click", () => openSessionModal(ctx, null, Number(btn.dataset.addSessionTo)));
   });
+  container.querySelectorAll("[data-story-script]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const ok = printStorytellerScript(ctx.state.overview, Number(btn.dataset.storyScript));
+      if (!ok) ctx.showToast("El navegador bloqueó la ventana de impresión.", "error");
+    });
+  });
   container.querySelectorAll("[data-edit-story]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const st = ctx.state.overview.stories.find((x) => x.id === Number(btn.dataset.editStory));
@@ -491,6 +507,12 @@ export function renderScenesView(container, ctx) {
   // Acciones de Sesión (sessions)
   container.querySelectorAll("[data-add-scene-to]").forEach((btn) => {
     btn.addEventListener("click", () => openSceneModal(ctx, null, Number(btn.dataset.addSceneTo)));
+  });
+  container.querySelectorAll("[data-dist-xp]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const sess = ctx.state.overview.sessions.find((s) => s.id === Number(btn.dataset.distXp));
+      if (sess) openDistributeXpModal(ctx, sess);
+    });
   });
   container.querySelectorAll("[data-sess-md]").forEach((btn) => {
     btn.addEventListener("click", () => {

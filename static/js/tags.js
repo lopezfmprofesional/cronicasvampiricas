@@ -45,6 +45,7 @@ export function collectAllTags(overview, hideSecrets = false) {
   addFrom(overview?.key_points, (k) => !hideSecrets || (!k.is_secret && k.visibility !== "Oculto"));
   addFrom(overview?.codex_entries, (e) => !hideSecrets || !e.is_secret);
   addFrom(overview?.rumors, (r) => !hideSecrets || !r.is_secret);
+  addFrom(overview?.items, (it) => !hideSecrets || !it.is_secret);
   return [...counts.values()].sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, "es"));
 }
 
@@ -64,6 +65,7 @@ export function openTagExplorerModal(ctx, initialTag = "") {
     const kps = (ov.key_points || []).filter((k) => (!hideSec || (!k.is_secret && k.visibility !== "Oculto")) && hasTag(k.tags));
     const codex = (ov.codex_entries || []).filter((e) => (!hideSec || !e.is_secret) && hasTag(e.tags));
     const rumors = (ov.rumors || []).filter((r) => (!hideSec || !r.is_secret) && hasTag(r.tags));
+    const items = (ov.items || []).filter((it) => (!hideSec || !it.is_secret) && hasTag(it.tags));
 
     root.innerHTML = `
       <div style="display:flex;flex-direction:column;gap:12px">
@@ -91,10 +93,11 @@ export function openTagExplorerModal(ctx, initialTag = "") {
               ${kps.map((k) => `<button type="button" class="hist-link-row" style="margin-top:6px" data-te-kp="${k.id}"><span><strong>${escapeHtml(k.title)}</strong><div class="muted" style="font-size:0.74rem">${escapeHtml(k.category)} · ${escapeHtml(k.visibility)}</div></span></button>`).join("") || `<div class="muted" style="font-size:0.78rem;margin-top:4px">—</div>`}
             </div>
             <div class="sheet-section" style="margin:0">
-              <h3>Códice (${codex.length}) y Rumores (${rumors.length})</h3>
+              <h3>Códice (${codex.length}), Rumores (${rumors.length}) y Objetos (${items.length})</h3>
               ${codex.map((e) => `<button type="button" class="hist-link-row" style="margin-top:6px" data-te-go="codex"><span><strong>📚 ${escapeHtml(e.title)}</strong><div class="muted" style="font-size:0.74rem">${escapeHtml(e.category)}</div></span></button>`).join("")}
               ${rumors.map((r) => `<button type="button" class="hist-link-row" style="margin-top:6px" data-te-go="rumors_downtime"><span><strong>📰 ${escapeHtml(r.title)}</strong><div class="muted" style="font-size:0.74rem">${escapeHtml(r.truth_level)}</div></span></button>`).join("")}
-              ${!codex.length && !rumors.length ? `<div class="muted" style="font-size:0.78rem;margin-top:4px">—</div>` : ""}
+              ${items.map((it) => `<button type="button" class="hist-link-row" style="margin-top:6px" data-te-items="1"><span><strong>🗝 ${escapeHtml(it.name)}</strong><div class="muted" style="font-size:0.74rem">${escapeHtml(it.item_type)} · ${escapeHtml(it.holder_name || "Sin portador")}</div></span></button>`).join("")}
+              ${!codex.length && !rumors.length && !items.length ? `<div class="muted" style="font-size:0.78rem;margin-top:4px">—</div>` : ""}
             </div>
           </div>` : ""}
       </div>`;
@@ -124,6 +127,11 @@ export function openTagExplorerModal(ctx, initialTag = "") {
       btn.addEventListener("click", () => {
         ctx.closeModal();
         ctx.navigate(btn.dataset.teGo);
+      });
+    });
+    root.querySelectorAll("[data-te-items]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.getElementById("btn-open-items")?.click();
       });
     });
   };

@@ -2,6 +2,7 @@
 
 import { escapeHtml, formatSpanishDate } from "../utils.js";
 import { renderScenesView } from "./scenes.js";
+import { openDistributeXpModal } from "../trash_stats.js";
 
 export function renderSessionsView(container, ctx) {
   renderScenesView(container, ctx);
@@ -91,9 +92,12 @@ export function openSessionModal(ctx, existing = null, defaultStoryId = null) {
         <label for="se-snotes">Notas secretas del Narrador</label>
         <textarea id="se-snotes" rows="2">${escapeHtml(sess.secret_notes)}</textarea>
       </div>
-      <div class="form-footer form-full">
-        <button type="button" class="btn" id="se-cancel">Cancelar</button>
-        <button type="submit" class="btn btn-crimson">${isEdit ? "Guardar cambios" : "Crear sesión"}</button>
+      <div class="form-footer form-full" style="justify-content:space-between;flex-wrap:wrap">
+        <div>${isEdit ? `<button type="button" class="btn btn-gold" id="se-dist-xp" data-no-dirty>⚡ Repartir PX a la coterie</button>` : ""}</div>
+        <div style="display:flex;gap:8px">
+          <button type="button" class="btn" id="se-cancel">Cancelar</button>
+          <button type="submit" class="btn btn-crimson">${isEdit ? "Guardar cambios" : "Crear sesión"}</button>
+        </div>
       </div>
     </form>`, {
     onMount: (root) => {
@@ -148,6 +152,9 @@ export function openSessionModal(ctx, existing = null, defaultStoryId = null) {
         recapEl.value = recapLines.join("\n");
         if (highLines.length) highEl.value = highLines.join("\n");
         ctx.showToast("Borrador de acta generado.", "success");
+      });
+      root.querySelector("#se-dist-xp")?.addEventListener("click", () => {
+        openDistributeXpModal(ctx, existing);
       });
       root.querySelector("#se-cancel").addEventListener("click", ctx.closeModal);
       root.querySelector("#sess-form").addEventListener("submit", async (e) => {

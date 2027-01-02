@@ -21,6 +21,7 @@ import { openHuntingModal } from "./hunting.js";
 import { openBeastCheckModal } from "./beast_checks.js";
 import { openSurvivalModal } from "./survival_guide.js";
 import { openTagExplorerModal } from "./tags.js";
+import { openItemsModal, openTrashModal, openChronicleStatsModal } from "./trash_stats.js";
 import { renderRumorsDowntimeView } from "./views/rumors_downtime.js";
 import { openCommandPalette, closeCommandPalette, isCommandPaletteOpen } from "./command_palette.js";
 import { renderLiveSceneView, setLiveSceneId } from "./views/live_scene.js";
@@ -243,6 +244,11 @@ function updateBadges() {
   set("badge-scenes", scenes);
   set("badge-kp", kps);
   set("badge-sessions", (state.overview?.sessions || []).filter((s) => !state.hideSecrets || !s.is_secret).length);
+  const trashBtn = document.getElementById("btn-open-trash");
+  if (trashBtn) {
+    const tc = Number(state.overview?.trash_count || 0);
+    trashBtn.textContent = `🗑 Papelera / Restaurar${tc > 0 ? ` (${tc})` : ""}`;
+  }
   renderNightClockPill();
 }
 
@@ -263,6 +269,35 @@ function renderNightClockPill() {
   txt.textContent = `Noche ${nCount}${dateShort ? ` · ${dateShort}` : ""} · ${nTime}${warn ? ` · ☀ ${left}m` : past ? " · ¡ALBA!" : ""}`;
   pill.title = `${loc} · ${twLabel} · Alba: ${dTime} (clic para configurar)`;
   pill.classList.toggle("dawn-warning", warn || past);
+}
+
+function vampireNightOffset(hhmm) {
+  const mins = parseTimeToMinutes(hhmm || "22:00");
+  return mins < 720 ? mins + 1440 : mins;
+}
+
+async function checkNightAlerts(chronicle) {
+  if (!chronicle || !Array.isArray(state.overview?.night_alerts)) return;
+  const curOffset = vampireNightOffset(chronicle.night_time || "22:00");
+  const curNight = Number(chronicle.night_count || 1);
+  let fired = 0;
+  for (const al of state.overview.night_alerts) {
+    if (!al.is_active || al.triggered) continue;
+    const nightMatch = !al.target_night || Number(al.target_night) === curNight;
+    if (!nightMatch) continue;
+    const targetOffset = vampireNightOffset(al.target_time || "02:00");
+    if (curOffset >= targetOffset) {
+      try {
+        await api.updateAlert(al.id, { triggered: true });
+        al.triggered = true;
+        fired += 1;
+        showToast(`⏰ Alerta (${al.target_time}): ${al.title}${al.notes ? ` — ${al.notes}` : ""}`, "info");
+      } catch {
+        // continuar con el resto
+      }
+    }
+  }
+  if (fired > 0) await reloadOverview();
 }
 
 async function openNightClockModal() {
@@ -334,6 +369,7 @@ async function openNightClockModal() {
       };
       renderNightClockPill();
       modalDirty = false;
+      await checkNightAlerts(state.overview.chronicle);
       return updated;
     } catch (err) {
       showToast(err.message, "error");
@@ -485,7 +521,41 @@ async function openNightClockModal() {
             <button type="submit" class="btn btn-sm btn-crimson">Guardar configuración</button>
           </div>
         </div>
-      </form>`;
+      </form>
+
+      <div class="sheet-section" style="margin-top:14px">
+        <div class="sheet-section-header">
+          <h3>⏰ Alertas programadas del Narrador</h3>
+          <span class="muted" style="font-size:0.74rem">Privadas ST · avisan al alcanzar la hora</span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px">
+          ${(state.overview?.night_alerts || []).map((al) => `
+            <div class="hist-link-row" style="align-items:center;opacity:${al.is_active ? "1" : "0.55"}">
+              <div style="min-width:0;flex:1">
+                <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                  <span class="badge mono">${escapeHtml(al.target_time)}</span>
+                  <span class="badge">${al.target_night > 0 ? `Noche ${al.target_night}` : "Todas"}</span>
+                  <span class="badge badge-gold">${escapeHtml(al.category)}</span>
+                  ${al.triggered ? `<span class="badge badge-emerald">Disparada</span>` : ""}
+                  <strong>${escapeHtml(al.title)}</strong>
+                </div>
+                ${al.notes ? `<div class="muted" style="font-size:0.76rem;margin-top:2px">${escapeHtml(al.notes)}</div>` : ""}
+              </div>
+              <div style="display:flex;gap:4px;flex-shrink:0">
+                ${al.triggered ? `<button type="button" class="btn btn-xs btn-ghost" data-al-reset="${al.id}" title="Rearmar alerta">↺</button>` : ""}
+                <button type="button" class="btn btn-xs btn-ghost" data-al-toggle="${al.id}" title="${al.is_active ? "Silenciar" : "Activar"}">${al.is_active ? "🔔" : "🔕"}</button>
+                <button type="button" class="btn btn-xs btn-danger" data-al-del="${al.id}" title="Eliminar">×</button>
+              </div>
+            </div>`).join("") || `<div class="muted" style="font-size:0.8rem">No hay alertas programadas. Añade una debajo (ej: emboscada a las 02:30).</div>`}
+        </div>
+        <form id="nc-alert-form" style="display:grid;grid-template-columns:1.5fr 95px 85px 110px auto;gap:6px;align-items:end">
+          <div class="field" style="margin:0"><label style="font-size:0.74rem">Evento</label><input id="al-title" placeholder="Ej: Emboscada SI…" required /></div>
+          <div class="field" style="margin:0"><label style="font-size:0.74rem">Hora</label><input id="al-time" type="time" value="02:00" required /></div>
+          <div class="field" style="margin:0"><label style="font-size:0.74rem">Noche (0=∞)</label><input id="al-night" type="number" min="0" value="0" /></div>
+          <div class="field" style="margin:0"><label style="font-size:0.74rem">Tipo</label><select id="al-cat"><option>Evento</option><option>Amenaza</option><option>Cita</option><option>Alba</option><option>Pista</option></select></div>
+          <button type="submit" class="btn btn-sm btn-gold">+ Alerta</button>
+        </form>
+      </div>`;
 
     const syncDraftFromForm = () => {
       draft.location_name = root.querySelector("#nc-loc").value.trim() || "Madrid";
@@ -612,6 +682,61 @@ async function openNightClockModal() {
         showToast("Reloj astronómico guardado.", "success");
         renderBody(root);
       }
+    });
+
+    root.querySelector("#nc-alert-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const title = root.querySelector("#al-title").value.trim();
+      if (!title) return;
+      try {
+        await api.createAlert(ch.id, {
+          title,
+          target_time: root.querySelector("#al-time").value || "02:00",
+          target_night: Number(root.querySelector("#al-night").value) || 0,
+          category: root.querySelector("#al-cat").value,
+        });
+        await reloadOverview();
+        showToast("Alerta programada.", "success");
+        renderBody(root);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+
+    root.querySelectorAll("[data-al-reset]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        try {
+          await api.updateAlert(Number(btn.dataset.alReset), { triggered: false });
+          await reloadOverview();
+          renderBody(root);
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+    });
+    root.querySelectorAll("[data-al-toggle]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const al = (state.overview?.night_alerts || []).find((x) => x.id === Number(btn.dataset.alToggle));
+        if (!al) return;
+        try {
+          await api.updateAlert(al.id, { is_active: !al.is_active });
+          await reloadOverview();
+          renderBody(root);
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+    });
+    root.querySelectorAll("[data-al-del]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        try {
+          await api.deleteAlert(Number(btn.dataset.alDel));
+          await reloadOverview();
+          renderBody(root);
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
     });
   };
 
@@ -1350,6 +1475,38 @@ function bindGlobalEvents() {
   document.getElementById("btn-toggle-scratchpad")?.addEventListener("click", toggleScratchpad);
   document.getElementById("btn-close-scratchpad")?.addEventListener("click", () => toggleScratchpad(false));
   document.getElementById("btn-open-generator").addEventListener("click", () => openGeneratorModal(ctx));
+  document.getElementById("btn-open-items")?.addEventListener("click", () => openItemsModal(ctx));
+  document.getElementById("btn-open-stats")?.addEventListener("click", () => openChronicleStatsModal(ctx));
+  document.getElementById("btn-open-trash")?.addEventListener("click", () => openTrashModal(ctx));
+
+  // Desplegables de barra superior (Crónica / Herramientas)
+  const closeAllDropdowns = () => {
+    document.querySelectorAll("[data-dropdown].open").forEach((el) => {
+      el.classList.remove("open");
+      el.querySelector("[data-dd-toggle]")?.setAttribute("aria-expanded", "false");
+    });
+  };
+  document.querySelectorAll("[data-dropdown]").forEach((dd) => {
+    const toggle = dd.querySelector("[data-dd-toggle]");
+    toggle?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = !dd.classList.contains("open");
+      closeAllDropdowns();
+      if (willOpen) {
+        dd.classList.add("open");
+        toggle.setAttribute("aria-expanded", "true");
+      }
+    });
+    dd.querySelectorAll(".dd-item").forEach((item) => {
+      item.addEventListener("click", () => closeAllDropdowns());
+    });
+  });
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest("[data-dropdown]")) closeAllDropdowns();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeAllDropdowns();
+  });
 
   // Selector de tema visual
   const themeSel = document.getElementById("theme-select");

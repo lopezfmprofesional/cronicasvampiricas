@@ -398,6 +398,8 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 dm["map_image_url"] = _rw(dm.get("map_image_url"))
             for cx in bundle.get("codex_entries") or []:
                 cx["image_url"] = _rw(cx.get("image_url"))
+            for it in bundle.get("items") or []:
+                it["image_url"] = _rw(it.get("image_url"))
 
         created = db.import_chronicle(self.db_path, bundle)
         created["imported_files"] = imported_files
@@ -592,6 +594,8 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                     _collect_url(dm.get("map_image_url"))
                 for cx in bundle.get("codex_entries") or []:
                     _collect_url(cx.get("image_url"))
+                for it in bundle.get("items") or []:
+                    _collect_url(it.get("image_url"))
 
                 buf = io.BytesIO()
                 uploads_root = self._uploads_dir().resolve()
@@ -623,6 +627,11 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 except ValueError:
                     limit = 100
                 self._send_json({"rolls": db.list_rolls(self.db_path, int(m.group(1)), limit=limit)})
+                return
+
+            m = re.fullmatch(r"/api/chronicles/(\d+)/trash", path)
+            if m:
+                self._send_json({"trash": db.list_trash(self.db_path, int(m.group(1)))})
                 return
 
             if path == "/api/templates":
@@ -770,6 +779,36 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
             if m:
                 created = db.create_downtime(self.db_path, int(m.group(1)), body)
                 self._send_json(created, HTTPStatus.CREATED)
+                return
+
+            m = re.fullmatch(r"/api/chronicles/(\d+)/alerts", path)
+            if m:
+                created = db.create_night_alert(self.db_path, int(m.group(1)), body)
+                self._send_json(created, HTTPStatus.CREATED)
+                return
+
+            m = re.fullmatch(r"/api/chronicles/(\d+)/zones", path)
+            if m:
+                cid = int(m.group(1))
+                created = db.create_map_zone(self.db_path, cid, body)
+                EVENT_HUB.publish(cid, "zones")
+                self._send_json(created, HTTPStatus.CREATED)
+                return
+
+            m = re.fullmatch(r"/api/chronicles/(\d+)/items", path)
+            if m:
+                created = db.create_chronicle_item(self.db_path, int(m.group(1)), body)
+                self._send_json(created, HTTPStatus.CREATED)
+                return
+
+            m = re.fullmatch(r"/api/trash/(\d+)/restore", path)
+            if m:
+                restored = db.restore_trash_item(self.db_path, int(m.group(1)))
+                if not restored:
+                    self._send_error_json("Elemento no encontrado en la papelera.", HTTPStatus.NOT_FOUND)
+                    return
+                EVENT_HUB.publish(restored.get("chronicle_id"), "update")
+                self._send_json(restored)
                 return
 
             m = re.fullmatch(r"/api/chronicles/(\d+)/keypoints", path)
@@ -956,6 +995,9 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 (r"/api/domains/(\d+)", db.update_domain, "Dominio"),
                 (r"/api/combat/(\d+)", db.update_combat_entry, "Combatiente"),
                 (r"/api/pins/(\d+)", db.update_map_pin, "Pin de mapa"),
+                (r"/api/zones/(\d+)", db.update_map_zone, "Zona de mapa"),
+                (r"/api/alerts/(\d+)", db.update_night_alert, "Alerta nocturna"),
+                (r"/api/items/(\d+)", db.update_chronicle_item, "Objeto"),
                 (r"/api/codex/(\d+)", db.update_codex_entry, "Entrada del códice"),
                 (r"/api/blood-bonds/(\d+)", db.update_blood_bond, "Vínculo de sangre"),
             ]
@@ -1140,6 +1182,12 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"cleared": True})
                 return
 
+            m = re.fullmatch(r"/api/chronicles/(\d+)/trash", path)
+            if m:
+                count = db.empty_trash(self.db_path, int(m.group(1)))
+                self._send_json({"cleared": True, "deleted_count": count})
+                return
+
             routes = [
                 (r"/api/chronicles/(\d+)", db.delete_chronicle, "Crónica"),
                 (r"/api/characters/(\d+)", db.delete_character, "Personaje"),
@@ -1157,6 +1205,10 @@ class VtMRequestHandler(BaseHTTPRequestHandler):
                 (r"/api/domains/(\d+)", db.delete_domain, "Dominio"),
                 (r"/api/combat/(\d+)", db.delete_combat_entry, "Combatiente"),
                 (r"/api/pins/(\d+)", db.delete_map_pin, "Pin de mapa"),
+                (r"/api/zones/(\d+)", db.delete_map_zone, "Zona de mapa"),
+                (r"/api/alerts/(\d+)", db.delete_night_alert, "Alerta nocturna"),
+                (r"/api/items/(\d+)", db.delete_chronicle_item, "Objeto"),
+                (r"/api/trash/(\d+)", db.delete_trash_item, "Elemento de papelera"),
                 (r"/api/templates/(\d+)", db.delete_custom_template, "Plantilla"),
                 (r"/api/codex/(\d+)", db.delete_codex_entry, "Entrada del códice"),
                 (r"/api/whispers/(\d+)", db.delete_whisper, "Susurro"),

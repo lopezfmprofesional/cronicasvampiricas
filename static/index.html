@@ -118,12 +118,20 @@
             <span class="edition-badge" id="edition-badge">V5</span>
           </div>
           <div class="topbar-actions">
-            <button class="btn btn-sm btn-ghost" id="btn-new-chronicle" title="Crear nueva crónica">+ Crónica</button>
-            <button class="btn btn-sm btn-ghost" id="btn-edit-chronicle" title="Editar crónica actual">Editar</button>
-            <button class="btn btn-sm btn-ghost" id="btn-export-chronicle" title="Exportar crónica a JSON">Exportar</button>
-            <button class="btn btn-sm btn-ghost" id="btn-export-zip" title="Exportar paquete portable ZIP (crónica + retratos + mapas)">📦 ZIP</button>
-            <button class="btn btn-sm btn-ghost" id="btn-import-chronicle" title="Importar crónica desde JSON o ZIP">Importar</button>
-            <button class="btn btn-sm btn-ghost" id="btn-open-backups" title="Listar y restaurar copias de seguridad SQLite">💾 Respaldos</button>
+            <div class="topbar-dropdown" data-dropdown>
+              <button type="button" class="btn btn-sm btn-ghost topbar-dd-btn" data-dd-toggle aria-expanded="false">Crónica ▾</button>
+              <div class="topbar-dd-menu">
+                <button class="dd-item" id="btn-new-chronicle" title="Crear nueva crónica">+ Nueva crónica</button>
+                <button class="dd-item" id="btn-edit-chronicle" title="Editar crónica actual">✎ Editar crónica</button>
+                <div class="dd-sep"></div>
+                <button class="dd-item" id="btn-export-chronicle" title="Exportar crónica a JSON">📄 Exportar JSON</button>
+                <button class="dd-item" id="btn-export-zip" title="Exportar paquete portable ZIP (crónica + retratos + mapas)">📦 Exportar ZIP portable</button>
+                <button class="dd-item" id="btn-import-chronicle" title="Importar crónica desde JSON o ZIP">📥 Importar JSON / ZIP</button>
+                <div class="dd-sep"></div>
+                <button class="dd-item" id="btn-open-backups" title="Listar y restaurar copias de seguridad SQLite">💾 Respaldos SQLite</button>
+                <button class="dd-item" id="btn-open-trash" title="Recuperar elementos borrados accidentalmente">🗑 Papelera / Restaurar</button>
+              </div>
+            </div>
             <input type="file" id="import-file-input" accept="application/json,.json,application/zip,.zip" hidden />
           </div>
         </div>
@@ -149,28 +157,8 @@
             <span id="hide-secrets-label">Mostrar Secretos</span>
           </button>
 
-          <button class="btn btn-sm night-clock-pill" id="btn-night-clock" title="Cronómetro de la noche y alerta de alba">
+          <button class="btn btn-sm night-clock-pill" id="btn-night-clock" title="Cronómetro de la noche, alertas y alba">
             ☽ <span id="night-clock-text">Noche 1 · 22:00</span>
-          </button>
-
-          <button class="btn btn-sm btn-ghost" id="btn-toggle-audio" title="Mesa de sonido ambiental (M)">
-            🎵 Audio
-          </button>
-
-          <button class="btn btn-sm btn-ghost" id="btn-quick-whisper" title="Enviar susurro privado a un jugador en /mesa">
-            💬 Susurrar
-          </button>
-
-          <button class="btn btn-sm btn-ghost" id="btn-open-hunting" title="Tirada rápida de Caza y Resonancia (H)">
-            🩸 Cazar
-          </button>
-
-          <button class="btn btn-sm btn-ghost" id="btn-open-survival" title="Supervivencia, Curación, Fuego/Sol y Diablerie (V)">
-            🩹 Vitae
-          </button>
-
-          <button class="btn btn-sm btn-ghost" id="btn-open-beast" title="Frenesí, Rötschreck y Remordimiento / Degeneración (F)">
-            🔥 Bestia
           </button>
 
           <button class="btn btn-sm btn-ghost hidden" id="btn-clear-spotlight" title="Hay una proyección activa en /mesa · clic para retirarla">
@@ -181,35 +169,36 @@
             ⌘
           </button>
 
-          <button class="btn btn-sm btn-ghost" id="btn-open-timer" title="Cuenta atrás de tensión proyectable en /mesa">
-            ⏱ Timer
-          </button>
-
-          <button class="btn btn-sm btn-ghost" id="btn-toggle-scratchpad" title="Bloc de notas rápido del Narrador (N)">
-            📝 Notas
-          </button>
-
-          <button class="btn btn-sm btn-ghost" id="btn-open-generator" title="Generador de PNJs, presas, rumores y ganchos (G)">
-            🎲 Improvisar
-          </button>
-
-          <select id="theme-select" class="topbar-theme-select" aria-label="Tema visual" title="Cambiar tema visual">
-            <option value="crimson">🌑 Carmesí</option>
-            <option value="parchment">📜 Pergamino</option>
-            <option value="light">☀ Claro</option>
-          </select>
-
-          <button class="btn btn-sm btn-ghost" id="btn-open-mesa" title="Abrir vista de solo lectura para jugadores (/mesa)">
-            🖥 Mesa
-          </button>
-
-          <button class="btn btn-sm btn-ghost" id="btn-open-qr" title="Mostrar código QR para conectar móviles a /mesa">
-            📱 QR Móvil
-          </button>
-
-          <button class="btn btn-sm btn-ghost" id="btn-open-reference" title="Consultar tiradas de acciones y resumen de disciplinas (R)">
-            📖 Reglas
-          </button>
+          <div class="topbar-dropdown" data-dropdown>
+            <button type="button" class="btn btn-sm btn-ghost topbar-dd-btn" data-dd-toggle aria-expanded="false">🧰 Herramientas ▾</button>
+            <div class="topbar-dd-menu topbar-dd-menu-right">
+              <div class="dd-group">Juego y Narración</div>
+              <button class="dd-item" id="btn-open-hunting" title="Tirada rápida de Caza y Resonancia (H)">🩸 Cazar y Resonancia</button>
+              <button class="dd-item" id="btn-open-survival" title="Supervivencia, Curación, Fuego/Sol y Diablerie (V)">🩹 Vitae y Supervivencia</button>
+              <button class="dd-item" id="btn-open-beast" title="Frenesí, Rötschreck y Remordimiento / Degeneración (F)">🔥 Frenesí y Bestia</button>
+              <button class="dd-item" id="btn-open-generator" title="Generador de PNJs, presas, rumores y ganchos (G)">🎲 Improvisar</button>
+              <button class="dd-item" id="btn-open-items" title="Registro de Objetos Clave y Reliquias">🗝 Objetos Clave</button>
+              <button class="dd-item" id="btn-open-stats" title="Resumen estadístico de la crónica">📊 Estadísticas</button>
+              <div class="dd-sep"></div>
+              <div class="dd-group">Mesa en Vivo</div>
+              <button class="dd-item" id="btn-toggle-audio" title="Mesa de sonido ambiental (M)">🎵 Mesa de Audio</button>
+              <button class="dd-item" id="btn-quick-whisper" title="Enviar susurro privado a un jugador en /mesa">💬 Susurrar a jugador</button>
+              <button class="dd-item" id="btn-open-timer" title="Cuenta atrás de tensión proyectable en /mesa">⏱ Temporizador</button>
+              <button class="dd-item" id="btn-toggle-scratchpad" title="Bloc de notas rápido del Narrador (N)">📝 Bloc de notas</button>
+              <button class="dd-item" id="btn-open-mesa" title="Abrir vista de solo lectura para jugadores (/mesa)">🖥 Abrir vista /mesa</button>
+              <button class="dd-item" id="btn-open-qr" title="Mostrar código QR para conectar móviles a /mesa">📱 QR Móvil</button>
+              <div class="dd-sep"></div>
+              <button class="dd-item" id="btn-open-reference" title="Consultar tiradas de acciones y resumen de disciplinas (R)">📖 Reglas rápidas</button>
+              <div class="dd-theme-row">
+                <label for="theme-select">Tema</label>
+                <select id="theme-select" class="topbar-theme-select" aria-label="Tema visual" title="Cambiar tema visual">
+                  <option value="crimson">🌑 Carmesí</option>
+                  <option value="parchment">📜 Pergamino</option>
+                  <option value="light">☀ Claro</option>
+                </select>
+              </div>
+            </div>
+          </div>
 
           <button class="btn btn-sm btn-crimson" id="btn-toggle-dice" title="Abrir/cerrar cajón de dados">
             ⚄ Dados

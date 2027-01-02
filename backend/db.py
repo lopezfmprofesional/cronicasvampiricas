@@ -482,6 +482,72 @@ CREATE TABLE IF NOT EXISTS downtime_projects (
     FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE SET NULL
 );
 
+CREATE TABLE IF NOT EXISTS night_alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chronicle_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    target_time TEXT NOT NULL DEFAULT '02:00',
+    target_night INTEGER NOT NULL DEFAULT 0,
+    category TEXT NOT NULL DEFAULT 'Evento',
+    notes TEXT NOT NULL DEFAULT '',
+    triggered INTEGER NOT NULL DEFAULT 0,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS map_zones (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chronicle_id INTEGER NOT NULL,
+    label TEXT NOT NULL,
+    x_pct REAL NOT NULL DEFAULT 50,
+    y_pct REAL NOT NULL DEFAULT 50,
+    radius_pct REAL NOT NULL DEFAULT 12,
+    color TEXT NOT NULL DEFAULT '#e11d48',
+    domain_id INTEGER,
+    notes TEXT NOT NULL DEFAULT '',
+    is_secret INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE,
+    FOREIGN KEY (domain_id) REFERENCES domains(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS trash_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chronicle_id INTEGER NOT NULL,
+    entity_type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    deleted_at TEXT NOT NULL,
+    FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS chronicle_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chronicle_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    item_type TEXT NOT NULL DEFAULT 'Reliquia',
+    status TEXT NOT NULL DEFAULT 'En posesión',
+    holder_id INTEGER,
+    holder_name TEXT NOT NULL DEFAULT '',
+    scene_id INTEGER,
+    description TEXT NOT NULL DEFAULT '',
+    image_url TEXT NOT NULL DEFAULT '',
+    tags TEXT NOT NULL DEFAULT '',
+    is_secret INTEGER NOT NULL DEFAULT 0,
+    secret_notes TEXT NOT NULL DEFAULT '',
+    history_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (chronicle_id) REFERENCES chronicles(id) ON DELETE CASCADE,
+    FOREIGN KEY (holder_id) REFERENCES characters(id) ON DELETE SET NULL,
+    FOREIGN KEY (scene_id) REFERENCES scenes(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_night_alerts_chronicle ON night_alerts(chronicle_id);
+CREATE INDEX IF NOT EXISTS idx_map_zones_chronicle ON map_zones(chronicle_id);
+CREATE INDEX IF NOT EXISTS idx_trash_items_chronicle ON trash_items(chronicle_id);
+CREATE INDEX IF NOT EXISTS idx_chronicle_items_chronicle ON chronicle_items(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_rumors_chronicle ON rumors(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_downtime_chronicle ON downtime_projects(chronicle_id);
 CREATE INDEX IF NOT EXISTS idx_codex_chronicle ON codex_entries(chronicle_id);
@@ -645,6 +711,65 @@ def serialize_blood_bond(row: sqlite3.Row) -> dict[str, Any]:
     data = dict(row)
     data["is_secret"] = bool(data["is_secret"])
     return data
+
+
+def serialize_night_alert(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    data["triggered"] = bool(data.get("triggered", 0))
+    data["is_active"] = bool(data.get("is_active", 1))
+    return data
+
+
+def serialize_map_zone(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    data["is_secret"] = bool(data.get("is_secret", 0))
+    return data
+
+
+def serialize_trash_item(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    data["payload"] = _parse_json(data.pop("payload_json", "{}"), {})
+    return data
+
+
+def serialize_chronicle_item(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    data["is_secret"] = bool(data.get("is_secret", 0))
+    hist = _parse_json(data.pop("history_json", "[]"), [])
+    data["history"] = hist if isinstance(hist, list) else []
+    return data
+
+
+def _archive_to_trash(
+    conn: sqlite3.Connection,
+    chronicle_id: int,
+    entity_type: str,
+    title: str,
+    payload: dict[str, Any],
+    max_items: int = 40,
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO trash_items (chronicle_id, entity_type, title, payload_json, deleted_at)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        (
+            chronicle_id,
+            entity_type,
+            (title or "Sin título")[:200],
+            json.dumps(payload, ensure_ascii=False),
+            _now_iso(),
+        ),
+    )
+    conn.execute(
+        """
+        DELETE FROM trash_items
+        WHERE chronicle_id = ? AND id NOT IN (
+            SELECT id FROM trash_items WHERE chronicle_id = ? ORDER BY id DESC LIMIT ?
+        )
+        """,
+        (chronicle_id, chronicle_id, max_items),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2062,6 +2187,33 @@ def get_overview(db_path: Path | str, chronicle_id: int) -> dict[str, Any] | Non
                 (chronicle_id,),
             ).fetchall()
         ]
+        night_alerts = [
+            serialize_night_alert(r)
+            for r in conn.execute(
+                "SELECT * FROM night_alerts WHERE chronicle_id = ? ORDER BY target_night ASC, target_time ASC, id ASC",
+                (chronicle_id,),
+            ).fetchall()
+        ]
+        map_zones = [
+            serialize_map_zone(r)
+            for r in conn.execute(
+                "SELECT * FROM map_zones WHERE chronicle_id = ? ORDER BY id ASC",
+                (chronicle_id,),
+            ).fetchall()
+        ]
+        items = [
+            serialize_chronicle_item(r)
+            for r in conn.execute(
+                "SELECT * FROM chronicle_items WHERE chronicle_id = ? ORDER BY name COLLATE NOCASE ASC",
+                (chronicle_id,),
+            ).fetchall()
+        ]
+        trash_count = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM trash_items WHERE chronicle_id = ?",
+                (chronicle_id,),
+            ).fetchone()[0]
+        )
         return {
             "chronicle": serialize_chronicle(ch),
             "characters": characters,
@@ -2076,12 +2228,16 @@ def get_overview(db_path: Path | str, chronicle_id: int) -> dict[str, Any] | Non
             "domains": domains,
             "combat_entries": combat_entries,
             "map_pins": map_pins,
+            "map_zones": map_zones,
             "codex_entries": codex_entries,
             "whispers": whispers,
             "blood_bonds": blood_bonds,
             "hunt_logs": hunt_logs,
             "rumors": rumors,
             "downtime_projects": downtime_projects,
+            "night_alerts": night_alerts,
+            "items": items,
+            "trash_count": trash_count,
         }
 
 
@@ -2130,6 +2286,7 @@ def get_public_table_view(
     visible_stories = [_strip_secret(st) for st in overview.get("stories", []) if not st.get("is_secret")]
     visible_domains = [_strip_secret(d) for d in overview["domains"] if not d.get("is_secret")]
     visible_pins = [_strip_secret(p) for p in overview["map_pins"] if not p.get("is_secret")]
+    visible_zones = [_strip_secret(z) for z in overview.get("map_zones", []) if not z.get("is_secret")]
     handouts = [
         _strip_secret(e)
         for e in overview["codex_entries"]
@@ -2202,6 +2359,7 @@ def get_public_table_view(
         "stories": visible_stories,
         "domains": visible_domains,
         "map_pins": visible_pins,
+        "map_zones": visible_zones,
         "handouts": handouts,
         "blood_bonds": visible_bonds,
         "rumors": visible_rumors,
@@ -2748,9 +2906,10 @@ def patch_character_traits(
 
 def delete_character(db_path: Path | str, character_id: int) -> bool:
     with get_connection(db_path) as conn:
-        row = conn.execute("SELECT chronicle_id FROM characters WHERE id = ?", (character_id,)).fetchone()
+        row = conn.execute("SELECT * FROM characters WHERE id = ?", (character_id,)).fetchone()
         if not row:
             return False
+        _archive_to_trash(conn, row["chronicle_id"], "character", row["name"], serialize_character(row))
         conn.execute("DELETE FROM characters WHERE id = ?", (character_id,))
         _touch_chronicle(conn, row["chronicle_id"])
         conn.commit()
@@ -2923,9 +3082,10 @@ def update_scene(db_path: Path | str, scene_id: int, payload: dict[str, Any]) ->
 
 def delete_scene(db_path: Path | str, scene_id: int) -> bool:
     with get_connection(db_path) as conn:
-        row = conn.execute("SELECT chronicle_id FROM scenes WHERE id = ?", (scene_id,)).fetchone()
+        row = conn.execute("SELECT * FROM scenes WHERE id = ?", (scene_id,)).fetchone()
         if not row:
             return False
+        _archive_to_trash(conn, row["chronicle_id"], "scene", row["title"], serialize_scene(row))
         conn.execute("DELETE FROM scenes WHERE id = ?", (scene_id,))
         _touch_chronicle(conn, row["chronicle_id"])
         conn.commit()
@@ -3029,9 +3189,10 @@ def update_key_point(db_path: Path | str, key_point_id: int, payload: dict[str, 
 
 def delete_key_point(db_path: Path | str, key_point_id: int) -> bool:
     with get_connection(db_path) as conn:
-        row = conn.execute("SELECT chronicle_id FROM key_points WHERE id = ?", (key_point_id,)).fetchone()
+        row = conn.execute("SELECT * FROM key_points WHERE id = ?", (key_point_id,)).fetchone()
         if not row:
             return False
+        _archive_to_trash(conn, row["chronicle_id"], "key_point", row["title"], serialize_key_point(row))
         conn.execute("DELETE FROM key_points WHERE id = ?", (key_point_id,))
         _touch_chronicle(conn, row["chronicle_id"])
         conn.commit()
@@ -3999,6 +4160,84 @@ def import_chronicle(db_path: Path | str, bundle: dict[str, Any]) -> dict[str, A
                 ),
             )
 
+        for al in bundle.get("night_alerts", []):
+            t_al = str(al.get("title", "")).strip()
+            if not t_al:
+                continue
+            conn.execute(
+                """INSERT INTO night_alerts (
+                    chronicle_id, title, target_time, target_night, category,
+                    notes, triggered, is_active, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    new_cid,
+                    t_al,
+                    str(al.get("target_time", "02:00")).strip() or "02:00",
+                    max(0, _to_int(al.get("target_night"), 0)),
+                    str(al.get("category", "Evento")).strip() or "Evento",
+                    str(al.get("notes", "")),
+                    _to_bool(al.get("triggered", False)),
+                    _to_bool(al.get("is_active", True)),
+                    now,
+                ),
+            )
+
+        for zn in bundle.get("map_zones", []):
+            lbl = str(zn.get("label", "")).strip()
+            if not lbl:
+                continue
+            old_did = zn.get("domain_id")
+            mapped_did = domain_map.get(int(old_did)) if old_did is not None else None
+            conn.execute(
+                """INSERT INTO map_zones (
+                    chronicle_id, label, x_pct, y_pct, radius_pct, color,
+                    domain_id, notes, is_secret, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    new_cid,
+                    lbl,
+                    max(0.0, min(100.0, _to_float(zn.get("x_pct"), 50.0))),
+                    max(0.0, min(100.0, _to_float(zn.get("y_pct"), 50.0))),
+                    max(3.0, min(45.0, _to_float(zn.get("radius_pct"), 12.0))),
+                    str(zn.get("color", "#e11d48")).strip() or "#e11d48",
+                    mapped_did,
+                    str(zn.get("notes", "")),
+                    _to_bool(zn.get("is_secret", False)),
+                    now,
+                ),
+            )
+
+        for it in bundle.get("items", []):
+            nm_it = str(it.get("name", "")).strip()
+            if not nm_it:
+                continue
+            old_hid = it.get("holder_id")
+            old_sid = it.get("scene_id")
+            conn.execute(
+                """INSERT INTO chronicle_items (
+                    chronicle_id, name, item_type, status, holder_id, holder_name,
+                    scene_id, description, image_url, tags, is_secret, secret_notes,
+                    history_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    new_cid,
+                    nm_it,
+                    str(it.get("item_type", "Reliquia")).strip() or "Reliquia",
+                    str(it.get("status", "En posesión")).strip() or "En posesión",
+                    char_map.get(int(old_hid)) if old_hid is not None else None,
+                    str(it.get("holder_name", "")),
+                    scene_map.get(int(old_sid)) if old_sid is not None else None,
+                    str(it.get("description", "")),
+                    str(it.get("image_url", "")),
+                    str(it.get("tags", "")),
+                    _to_bool(it.get("is_secret", False)),
+                    str(it.get("secret_notes", "")),
+                    _dump_json(it.get("history"), []),
+                    now,
+                    now,
+                ),
+            )
+
         row = conn.execute("SELECT * FROM chronicles WHERE id = ?", (new_cid,)).fetchone()
         conn.commit()
         return serialize_chronicle(row)
@@ -4946,9 +5185,10 @@ def update_rumor(db_path: Path | str, rumor_id: int, payload: dict[str, Any]) ->
 
 def delete_rumor(db_path: Path | str, rumor_id: int) -> bool:
     with get_connection(db_path) as conn:
-        row = conn.execute("SELECT chronicle_id FROM rumors WHERE id = ?", (rumor_id,)).fetchone()
+        row = conn.execute("SELECT * FROM rumors WHERE id = ?", (rumor_id,)).fetchone()
         if not row:
             return False
+        _archive_to_trash(conn, row["chronicle_id"], "rumor", row["title"], serialize_rumor(row))
         conn.execute("DELETE FROM rumors WHERE id = ?", (rumor_id,))
         _touch_chronicle(conn, row["chronicle_id"])
         conn.commit()
@@ -5538,3 +5778,584 @@ def delete_blood_bond(db_path: Path | str, bond_id: int) -> bool:
         _touch_chronicle(conn, row["chronicle_id"])
         conn.commit()
         return True
+
+
+# ---------------------------------------------------------------------------
+# Alertas del Reloj Nocturno
+# ---------------------------------------------------------------------------
+
+
+def create_night_alert(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    title = str(payload.get("title", "")).strip()
+    if not title:
+        raise ValueError("El título de la alerta es obligatorio.")
+    target_time = str(payload.get("target_time", "02:00")).strip() or "02:00"
+    if len(target_time) != 5 or target_time[2] != ":":
+        target_time = "02:00"
+    now = _now_iso()
+    with get_connection(db_path) as conn:
+        if not conn.execute("SELECT 1 FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone():
+            raise LookupError("Crónica no encontrada.")
+        cur = conn.execute(
+            """
+            INSERT INTO night_alerts (
+                chronicle_id, title, target_time, target_night, category,
+                notes, triggered, is_active, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                chronicle_id,
+                title,
+                target_time,
+                max(0, _to_int(payload.get("target_night"), 0)),
+                str(payload.get("category", "Evento")).strip() or "Evento",
+                str(payload.get("notes", "")).strip(),
+                _to_bool(payload.get("triggered", False)),
+                _to_bool(payload.get("is_active", True)),
+                now,
+            ),
+        )
+        _touch_chronicle(conn, chronicle_id)
+        row = conn.execute("SELECT * FROM night_alerts WHERE id = ?", (cur.lastrowid,)).fetchone()
+        conn.commit()
+        return serialize_night_alert(row)
+
+
+def update_night_alert(db_path: Path | str, alert_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT * FROM night_alerts WHERE id = ?", (alert_id,)).fetchone()
+        if not existing:
+            return None
+        title = str(payload.get("title", existing["title"])).strip()
+        if not title:
+            raise ValueError("El título de la alerta es obligatorio.")
+        target_time = str(payload.get("target_time", existing["target_time"])).strip() or existing["target_time"]
+        if len(target_time) != 5 or target_time[2] != ":":
+            target_time = existing["target_time"]
+        conn.execute(
+            """
+            UPDATE night_alerts
+            SET title = ?, target_time = ?, target_night = ?, category = ?,
+                notes = ?, triggered = ?, is_active = ?
+            WHERE id = ?
+            """,
+            (
+                title,
+                target_time,
+                max(0, _to_int(payload.get("target_night"), existing["target_night"])),
+                str(payload.get("category", existing["category"])).strip() or "Evento",
+                str(payload.get("notes", existing["notes"])).strip(),
+                _to_bool(payload["triggered"]) if "triggered" in payload else existing["triggered"],
+                _to_bool(payload["is_active"]) if "is_active" in payload else existing["is_active"],
+                alert_id,
+            ),
+        )
+        _touch_chronicle(conn, existing["chronicle_id"])
+        row = conn.execute("SELECT * FROM night_alerts WHERE id = ?", (alert_id,)).fetchone()
+        conn.commit()
+        return serialize_night_alert(row)
+
+
+def delete_night_alert(db_path: Path | str, alert_id: int) -> bool:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT chronicle_id FROM night_alerts WHERE id = ?", (alert_id,)).fetchone()
+        if not row:
+            return False
+        conn.execute("DELETE FROM night_alerts WHERE id = ?", (alert_id,))
+        _touch_chronicle(conn, row["chronicle_id"])
+        conn.commit()
+        return True
+
+
+# ---------------------------------------------------------------------------
+# Zonas de Dominio en el Mapa
+# ---------------------------------------------------------------------------
+
+
+def create_map_zone(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    label = str(payload.get("label", "")).strip()
+    if not label:
+        raise ValueError("El nombre de la zona es obligatorio.")
+    now = _now_iso()
+    with get_connection(db_path) as conn:
+        if not conn.execute("SELECT 1 FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone():
+            raise LookupError("Crónica no encontrada.")
+        domain_id = _to_int(payload.get("domain_id"), 0) or None
+        if domain_id:
+            drow = conn.execute(
+                "SELECT id FROM domains WHERE id = ? AND chronicle_id = ?",
+                (domain_id, chronicle_id),
+            ).fetchone()
+            if not drow:
+                domain_id = None
+        cur = conn.execute(
+            """
+            INSERT INTO map_zones (
+                chronicle_id, label, x_pct, y_pct, radius_pct, color,
+                domain_id, notes, is_secret, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                chronicle_id,
+                label,
+                max(0.0, min(100.0, _to_float(payload.get("x_pct"), 50.0))),
+                max(0.0, min(100.0, _to_float(payload.get("y_pct"), 50.0))),
+                max(3.0, min(45.0, _to_float(payload.get("radius_pct"), 12.0))),
+                str(payload.get("color", "#e11d48")).strip() or "#e11d48",
+                domain_id,
+                str(payload.get("notes", "")).strip(),
+                _to_bool(payload.get("is_secret", False)),
+                now,
+            ),
+        )
+        _touch_chronicle(conn, chronicle_id)
+        row = conn.execute("SELECT * FROM map_zones WHERE id = ?", (cur.lastrowid,)).fetchone()
+        conn.commit()
+        return serialize_map_zone(row)
+
+
+def update_map_zone(db_path: Path | str, zone_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT * FROM map_zones WHERE id = ?", (zone_id,)).fetchone()
+        if not existing:
+            return None
+        label = str(payload.get("label", existing["label"])).strip()
+        if not label:
+            raise ValueError("El nombre de la zona es obligatorio.")
+        if "domain_id" in payload:
+            domain_id = _to_int(payload.get("domain_id"), 0) or None
+            if domain_id:
+                drow = conn.execute(
+                    "SELECT id FROM domains WHERE id = ? AND chronicle_id = ?",
+                    (domain_id, existing["chronicle_id"]),
+                ).fetchone()
+                if not drow:
+                    domain_id = None
+        else:
+            domain_id = existing["domain_id"]
+        conn.execute(
+            """
+            UPDATE map_zones
+            SET label = ?, x_pct = ?, y_pct = ?, radius_pct = ?, color = ?,
+                domain_id = ?, notes = ?, is_secret = ?
+            WHERE id = ?
+            """,
+            (
+                label,
+                max(0.0, min(100.0, _to_float(payload.get("x_pct"), existing["x_pct"]))),
+                max(0.0, min(100.0, _to_float(payload.get("y_pct"), existing["y_pct"]))),
+                max(3.0, min(45.0, _to_float(payload.get("radius_pct"), existing["radius_pct"]))),
+                str(payload.get("color", existing["color"])).strip() or "#e11d48",
+                domain_id,
+                str(payload.get("notes", existing["notes"])).strip(),
+                _to_bool(payload["is_secret"]) if "is_secret" in payload else existing["is_secret"],
+                zone_id,
+            ),
+        )
+        _touch_chronicle(conn, existing["chronicle_id"])
+        row = conn.execute("SELECT * FROM map_zones WHERE id = ?", (zone_id,)).fetchone()
+        conn.commit()
+        return serialize_map_zone(row)
+
+
+def delete_map_zone(db_path: Path | str, zone_id: int) -> bool:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT chronicle_id FROM map_zones WHERE id = ?", (zone_id,)).fetchone()
+        if not row:
+            return False
+        conn.execute("DELETE FROM map_zones WHERE id = ?", (zone_id,))
+        _touch_chronicle(conn, row["chronicle_id"])
+        conn.commit()
+        return True
+
+
+# ---------------------------------------------------------------------------
+# Objetos Clave y Reliquias (con historial de portadores)
+# ---------------------------------------------------------------------------
+
+
+def create_chronicle_item(db_path: Path | str, chronicle_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    name = str(payload.get("name", "")).strip()
+    if not name:
+        raise ValueError("El nombre del objeto es obligatorio.")
+    now = _now_iso()
+    with get_connection(db_path) as conn:
+        if not conn.execute("SELECT 1 FROM chronicles WHERE id = ?", (chronicle_id,)).fetchone():
+            raise LookupError("Crónica no encontrada.")
+        holder_id = _to_int(payload.get("holder_id"), 0) or None
+        holder_name = str(payload.get("holder_name", "")).strip()
+        if holder_id:
+            crow = conn.execute(
+                "SELECT name FROM characters WHERE id = ? AND chronicle_id = ?",
+                (holder_id, chronicle_id),
+            ).fetchone()
+            if crow:
+                holder_name = str(crow["name"])
+            else:
+                holder_id = None
+        scene_id = _to_int(payload.get("scene_id"), 0) or None
+        if scene_id:
+            srow = conn.execute(
+                "SELECT id FROM scenes WHERE id = ? AND chronicle_id = ?",
+                (scene_id, chronicle_id),
+            ).fetchone()
+            if not srow:
+                scene_id = None
+        hist = payload.get("history")
+        history_list = hist if isinstance(hist, list) else []
+        if not history_list and holder_name:
+            history_list = [{
+                "date": now[:10],
+                "from": "—",
+                "to": holder_name,
+                "note": str(payload.get("transfer_note", "Registro inicial")).strip() or "Registro inicial",
+            }]
+        cur = conn.execute(
+            """
+            INSERT INTO chronicle_items (
+                chronicle_id, name, item_type, status, holder_id, holder_name,
+                scene_id, description, image_url, tags, is_secret, secret_notes,
+                history_json, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                chronicle_id,
+                name,
+                str(payload.get("item_type", "Reliquia")).strip() or "Reliquia",
+                str(payload.get("status", "En posesión")).strip() or "En posesión",
+                holder_id,
+                holder_name,
+                scene_id,
+                str(payload.get("description", "")).strip(),
+                str(payload.get("image_url", "")).strip(),
+                str(payload.get("tags", "")).strip(),
+                _to_bool(payload.get("is_secret", False)),
+                str(payload.get("secret_notes", "")).strip(),
+                json.dumps(history_list, ensure_ascii=False),
+                now,
+                now,
+            ),
+        )
+        _touch_chronicle(conn, chronicle_id)
+        row = conn.execute("SELECT * FROM chronicle_items WHERE id = ?", (cur.lastrowid,)).fetchone()
+        conn.commit()
+        return serialize_chronicle_item(row)
+
+
+def update_chronicle_item(db_path: Path | str, item_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        existing = conn.execute("SELECT * FROM chronicle_items WHERE id = ?", (item_id,)).fetchone()
+        if not existing:
+            return None
+        cid = existing["chronicle_id"]
+        name = str(payload.get("name", existing["name"])).strip()
+        if not name:
+            raise ValueError("El nombre del objeto es obligatorio.")
+        old_holder_id = existing["holder_id"]
+        old_holder_name = str(existing["holder_name"] or "")
+
+        if "holder_id" in payload:
+            holder_id = _to_int(payload.get("holder_id"), 0) or None
+            if holder_id:
+                crow = conn.execute(
+                    "SELECT name FROM characters WHERE id = ? AND chronicle_id = ?",
+                    (holder_id, cid),
+                ).fetchone()
+                if crow:
+                    holder_name = str(crow["name"])
+                else:
+                    holder_id = None
+                    holder_name = str(payload.get("holder_name", "")).strip()
+            else:
+                holder_name = str(payload.get("holder_name", "")).strip()
+        else:
+            holder_id = old_holder_id
+            holder_name = str(payload.get("holder_name", old_holder_name)).strip()
+
+        if "scene_id" in payload:
+            scene_id = _to_int(payload.get("scene_id"), 0) or None
+            if scene_id:
+                srow = conn.execute(
+                    "SELECT id FROM scenes WHERE id = ? AND chronicle_id = ?",
+                    (scene_id, cid),
+                ).fetchone()
+                if not srow:
+                    scene_id = None
+        else:
+            scene_id = existing["scene_id"]
+
+        history_list = _parse_json(existing["history_json"], [])
+        if not isinstance(history_list, list):
+            history_list = []
+        if "history" in payload and isinstance(payload["history"], list):
+            history_list = payload["history"]
+        elif holder_id != old_holder_id or holder_name != old_holder_name:
+            history_list.append({
+                "date": str(payload.get("transfer_date", "")).strip() or _now_iso()[:10],
+                "from": old_holder_name or "Sin portador",
+                "to": holder_name or "Sin portador",
+                "note": str(payload.get("transfer_note", "")).strip(),
+            })
+
+        now = _now_iso()
+        conn.execute(
+            """
+            UPDATE chronicle_items
+            SET name = ?, item_type = ?, status = ?, holder_id = ?, holder_name = ?,
+                scene_id = ?, description = ?, image_url = ?, tags = ?, is_secret = ?,
+                secret_notes = ?, history_json = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                name,
+                str(payload.get("item_type", existing["item_type"])).strip() or "Reliquia",
+                str(payload.get("status", existing["status"])).strip() or "En posesión",
+                holder_id,
+                holder_name,
+                scene_id,
+                str(payload.get("description", existing["description"])).strip(),
+                str(payload.get("image_url", existing["image_url"])).strip(),
+                str(payload.get("tags", existing["tags"])).strip(),
+                _to_bool(payload["is_secret"]) if "is_secret" in payload else existing["is_secret"],
+                str(payload.get("secret_notes", existing["secret_notes"])).strip(),
+                json.dumps(history_list, ensure_ascii=False),
+                now,
+                item_id,
+            ),
+        )
+        _touch_chronicle(conn, cid)
+        row = conn.execute("SELECT * FROM chronicle_items WHERE id = ?", (item_id,)).fetchone()
+        conn.commit()
+        return serialize_chronicle_item(row)
+
+
+def delete_chronicle_item(db_path: Path | str, item_id: int) -> bool:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT chronicle_id FROM chronicle_items WHERE id = ?", (item_id,)).fetchone()
+        if not row:
+            return False
+        conn.execute("DELETE FROM chronicle_items WHERE id = ?", (item_id,))
+        _touch_chronicle(conn, row["chronicle_id"])
+        conn.commit()
+        return True
+
+
+# ---------------------------------------------------------------------------
+# Papelera de reciclaje / Restauración de borrados accidentales
+# ---------------------------------------------------------------------------
+
+
+def list_trash(db_path: Path | str, chronicle_id: int) -> list[dict[str, Any]]:
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM trash_items WHERE chronicle_id = ? ORDER BY id DESC LIMIT 40",
+            (chronicle_id,),
+        ).fetchall()
+        return [serialize_trash_item(r) for r in rows]
+
+
+def restore_trash_item(db_path: Path | str, trash_id: int) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        trow = conn.execute("SELECT * FROM trash_items WHERE id = ?", (trash_id,)).fetchone()
+        if not trow:
+            return None
+        cid = int(trow["chronicle_id"])
+        etype = str(trow["entity_type"])
+        data = _parse_json(trow["payload_json"], {})
+        if not isinstance(data, dict):
+            data = {}
+        now = _now_iso()
+        restored: dict[str, Any]
+
+        if etype == "character":
+            cur = conn.execute(
+                """
+                INSERT INTO characters (
+                    chronicle_id, role, name, alias, player_name, clan, sect, generation,
+                    portrait_url, predator_type, concept, sire, nature_demeanor, threat_level,
+                    status, is_secret, health_max, health_superficial, health_aggravated,
+                    health_bashing, willpower_max, willpower_superficial, willpower_aggravated,
+                    hunger, blood_potency, blood_pool, blood_pool_max, humanity, stains,
+                    disciplines_json, traits_json, ambition_desire, touchstones,
+                    quick_pool, general_difficulty, motivations, notes, secret_notes,
+                    tags, graph_x, graph_y, created_at, updated_at
+                ) VALUES (
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                )
+                """,
+                (
+                    cid,
+                    data.get("role", "npc") if data.get("role") in ("pc", "npc", "antagonist") else "npc",
+                    str(data.get("name") or trow["title"] or "Sin nombre").strip(),
+                    str(data.get("alias", "")),
+                    str(data.get("player_name", "")),
+                    str(data.get("clan", "")),
+                    str(data.get("sect", "")),
+                    str(data.get("generation", "")),
+                    str(data.get("portrait_url", "")),
+                    str(data.get("predator_type", "")),
+                    str(data.get("concept", "")),
+                    str(data.get("sire", "")),
+                    str(data.get("nature_demeanor", "")),
+                    str(data.get("threat_level", "Media")),
+                    str(data.get("status", "Activo")),
+                    _to_bool(data.get("is_secret", False)),
+                    max(1, _to_int(data.get("health_max"), 7)),
+                    max(0, _to_int(data.get("health_superficial"), 0)),
+                    max(0, _to_int(data.get("health_aggravated"), 0)),
+                    max(0, _to_int(data.get("health_bashing"), 0)),
+                    max(1, _to_int(data.get("willpower_max"), 6)),
+                    max(0, _to_int(data.get("willpower_superficial"), 0)),
+                    max(0, _to_int(data.get("willpower_aggravated"), 0)),
+                    max(0, min(5, _to_int(data.get("hunger"), 1))),
+                    max(0, min(10, _to_int(data.get("blood_potency"), 1))),
+                    max(0, _to_int(data.get("blood_pool"), 10)),
+                    max(0, _to_int(data.get("blood_pool_max"), 10)),
+                    max(0, min(10, _to_int(data.get("humanity"), 7))),
+                    max(0, min(10, _to_int(data.get("stains"), 0))),
+                    _dump_json(data.get("disciplines"), []),
+                    _dump_json(data.get("traits"), {}),
+                    str(data.get("ambition_desire", "")),
+                    str(data.get("touchstones", "")),
+                    max(1, min(30, _to_int(data.get("quick_pool"), 5))),
+                    max(1, min(10, _to_int(data.get("general_difficulty"), 3))),
+                    str(data.get("motivations", "")),
+                    str(data.get("notes", "")),
+                    str(data.get("secret_notes", "")),
+                    str(data.get("tags", "")),
+                    _to_float(data.get("graph_x"), 0.0),
+                    _to_float(data.get("graph_y"), 0.0),
+                    now,
+                    now,
+                ),
+            )
+            restored = serialize_character(conn.execute("SELECT * FROM characters WHERE id = ?", (cur.lastrowid,)).fetchone())
+        elif etype == "scene":
+            sess_id = _to_int(data.get("session_id"), 0) or None
+            if sess_id and not conn.execute(
+                "SELECT 1 FROM sessions WHERE id = ? AND chronicle_id = ?", (sess_id, cid)
+            ).fetchone():
+                sess_id = None
+            raw_cids = data.get("character_ids") if isinstance(data.get("character_ids"), list) else []
+            valid_cids = []
+            for chid in raw_cids:
+                if conn.execute("SELECT 1 FROM characters WHERE id = ? AND chronicle_id = ?", (_to_int(chid, 0), cid)).fetchone():
+                    valid_cids.append(_to_int(chid, 0))
+            cur = conn.execute(
+                """
+                INSERT INTO scenes (
+                    chronicle_id, session_id, session_number, scene_order, title, location,
+                    scene_type, status, mood_sensory, objectives, complications, summary,
+                    resolution, is_secret, secret_notes, character_ids_json, image_url,
+                    tags, graph_x, graph_y, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    cid,
+                    sess_id,
+                    max(1, _to_int(data.get("session_number"), 1)),
+                    max(1, _to_int(data.get("scene_order"), 1)),
+                    str(data.get("title") or trow["title"] or "Escena restaurada").strip(),
+                    str(data.get("location", "")),
+                    str(data.get("scene_type", "Investigación")),
+                    str(data.get("status", "Planeada")),
+                    str(data.get("mood_sensory", "")),
+                    str(data.get("objectives", "")),
+                    str(data.get("complications", "")),
+                    str(data.get("summary", "")),
+                    str(data.get("resolution", "")),
+                    _to_bool(data.get("is_secret", False)),
+                    str(data.get("secret_notes", "")),
+                    json.dumps(valid_cids, ensure_ascii=False),
+                    str(data.get("image_url", "")),
+                    str(data.get("tags", "")),
+                    _to_float(data.get("graph_x"), 0.0),
+                    _to_float(data.get("graph_y"), 0.0),
+                    now,
+                    now,
+                ),
+            )
+            restored = serialize_scene(conn.execute("SELECT * FROM scenes WHERE id = ?", (cur.lastrowid,)).fetchone())
+        elif etype == "key_point":
+            sc_id = _to_int(data.get("scene_id"), 0) or None
+            if sc_id and not conn.execute(
+                "SELECT 1 FROM scenes WHERE id = ? AND chronicle_id = ?", (sc_id, cid)
+            ).fetchone():
+                sc_id = None
+            raw_cids = data.get("character_ids") if isinstance(data.get("character_ids"), list) else []
+            valid_cids = []
+            for chid in raw_cids:
+                if conn.execute("SELECT 1 FROM characters WHERE id = ? AND chronicle_id = ?", (_to_int(chid, 0), cid)).fetchone():
+                    valid_cids.append(_to_int(chid, 0))
+            cur = conn.execute(
+                """
+                INSERT INTO key_points (
+                    chronicle_id, scene_id, category, title, description, visibility,
+                    importance, is_secret, secret_notes, character_ids_json,
+                    boon_type, boon_debtor, boon_creditor, boon_status, tags, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    cid,
+                    sc_id,
+                    str(data.get("category", "Pista")),
+                    str(data.get("title") or trow["title"] or "Punto clave restaurado").strip(),
+                    str(data.get("description", "")),
+                    str(data.get("visibility", "Oculto")),
+                    str(data.get("importance", "Media")),
+                    _to_bool(data.get("is_secret", False)),
+                    str(data.get("secret_notes", "")),
+                    json.dumps(valid_cids, ensure_ascii=False),
+                    str(data.get("boon_type", "")),
+                    str(data.get("boon_debtor", "")),
+                    str(data.get("boon_creditor", "")),
+                    str(data.get("boon_status", "Pendiente")) or "Pendiente",
+                    str(data.get("tags", "")),
+                    now,
+                    now,
+                ),
+            )
+            restored = serialize_key_point(conn.execute("SELECT * FROM key_points WHERE id = ?", (cur.lastrowid,)).fetchone())
+        elif etype == "rumor":
+            cur = conn.execute(
+                """
+                INSERT INTO rumors (
+                    chronicle_id, title, content, source_label, truth_level,
+                    show_on_mesa, is_secret, tags, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    cid,
+                    str(data.get("title") or trow["title"] or "Rumor restaurado").strip(),
+                    str(data.get("content", "")),
+                    str(data.get("source_label", "")),
+                    str(data.get("truth_level", "Medio cierto")),
+                    _to_bool(data.get("show_on_mesa", False)),
+                    _to_bool(data.get("is_secret", False)),
+                    str(data.get("tags", "")),
+                    now,
+                    now,
+                ),
+            )
+            restored = serialize_rumor(conn.execute("SELECT * FROM rumors WHERE id = ?", (cur.lastrowid,)).fetchone())
+        else:
+            raise ValueError(f"Tipo de entidad no restaurable: {etype}")
+
+        conn.execute("DELETE FROM trash_items WHERE id = ?", (trash_id,))
+        _touch_chronicle(conn, cid)
+        conn.commit()
+        return {"entity_type": etype, "restored": restored, "chronicle_id": cid}
+
+
+def delete_trash_item(db_path: Path | str, trash_id: int) -> bool:
+    with get_connection(db_path) as conn:
+        cur = conn.execute("DELETE FROM trash_items WHERE id = ?", (trash_id,))
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def empty_trash(db_path: Path | str, chronicle_id: int) -> int:
+    with get_connection(db_path) as conn:
+        cur = conn.execute("DELETE FROM trash_items WHERE chronicle_id = ?", (chronicle_id,))
+        conn.commit()
+        return cur.rowcount

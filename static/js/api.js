@@ -223,4 +223,38 @@ export const api = {
     request(`/api/downtime/${id}`, { method: "PUT", body: payload }),
   deleteDowntime: (id) =>
     request(`/api/downtime/${id}`, { method: "DELETE" }),
+
+  // Alertas nocturnas
+  createAlert: (cid, payload) =>
+    request(`/api/chronicles/${cid}/alerts`, { method: "POST", body: payload }),
+  updateAlert: (id, payload) =>
+    request(`/api/alerts/${id}`, { method: "PUT", body: payload }),
+  deleteAlert: (id) =>
+    request(`/api/alerts/${id}`, { method: "DELETE" }),
+
+  // Zonas de dominio en el mapa
+  createMapZone: (cid, payload) =>
+    request(`/api/chronicles/${cid}/zones`, { method: "POST", body: payload }),
+  updateMapZone: (id, payload) =>
+    request(`/api/zones/${id}`, { method: "PUT", body: payload }),
+  deleteMapZone: (id) =>
+    request(`/api/zones/${id}`, { method: "DELETE" }),
+
+  // Objetos clave y reliquias
+  createItem: (cid, payload) =>
+    request(`/api/chronicles/${cid}/items`, { method: "POST", body: payload }),
+  updateItem: (id, payload) =>
+    request(`/api/items/${id}`, { method: "PUT", body: payload }),
+  deleteItem: (id) =>
+    request(`/api/items/${id}`, { method: "DELETE" }),
+
+  // Papelera de reciclaje
+  listTrash: (cid) =>
+    request(`/api/chronicles/${cid}/trash`),
+  restoreTrash: (id) =>
+    request(`/api/trash/${id}/restore`, { method: "POST" }),
+  deleteTrashItem: (id) =>
+    request(`/api/trash/${id}`, { method: "DELETE" }),
+  emptyTrash: (cid) =>
+    request(`/api/chronicles/${cid}/trash`, { method: "DELETE" }),
 };

@@ -8,7 +8,9 @@ import { openHuntingModal } from "./hunting.js";
 import { openBeastCheckModal } from "./beast_checks.js";
 import { openSurvivalModal } from "./survival_guide.js";
 import { collectAllTags, openTagExplorerModal } from "./tags.js";
-import { printPlayerDossier } from "./export_md.js";
+import { printPlayerDossier, printStorytellerScript } from "./export_md.js";
+import { openItemsModal, openTrashModal, openChronicleStatsModal } from "./trash_stats.js";
+import { openQuickNpcModal } from "./npc_templates.js";
 
 let activePaletteEl = null;
 
@@ -72,6 +74,15 @@ export function openCommandPalette(ctx) {
       const ok = printPlayerDossier(ctx.state.overview);
       if (!ok) ctx.showToast("El navegador bloqueó la ventana de impresión.", "error");
     }},
+    { group: "Acciones", icon: "📜", title: "Guion imprimible del Narrador (con secretos)", sub: "Todas las partidas, escenas y fichas PNJ", keywords: "guion st pdf imprimir secretos", run: () => {
+      const ok = printStorytellerScript(ctx.state.overview);
+      if (!ok) ctx.showToast("El navegador bloqueó la ventana de impresión.", "error");
+    }},
+    { group: "Acciones", icon: "🗝", title: "Objetos Clave y Reliquias", sub: "Registro con traspaso de portador", keywords: "reliquia artefacto item inventario", run: () => openItemsModal(ctx) },
+    { group: "Acciones", icon: "🗑", title: "Papelera / Restaurar borrados", sub: "Deshacer eliminaciones accidentales", keywords: "deshacer recuperar papelera trash", run: () => openTrashModal(ctx) },
+    { group: "Acciones", icon: "📊", title: "Estadísticas de la Crónica", sub: "Gráficos SVG de tiradas, clanes y PX", keywords: "stats graficos resumen metricas", run: () => openChronicleStatsModal(ctx) },
+    { group: "Acciones", icon: "⏰", title: "Alertas nocturnas programadas", sub: "Configurar eventos en el reloj", keywords: "reloj alarma evento hora", run: () => document.getElementById("btn-night-clock")?.click() },
+    { group: "Acciones", icon: "👥", title: "Generar grupo / escuadra entera", sub: "Varios PNJs relacionados en 1 clic", keywords: "escuadra coterie manada faccion masillas", run: () => openQuickNpcModal(ctx, { initialMode: "group" }) },
   );
 
   if (ov.chronicle.spotlight?.active) {

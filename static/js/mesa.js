@@ -704,6 +704,10 @@ function renderTable(data) {
         <div class="chronicle-map-wrap">
           <div class="map-stage">
             <img src="${escapeHtml(chronicle.map_image_url)}" alt="Mapa público" class="chronicle-map-img" />
+            ${(lastData.map_zones || []).map((z) => `
+              <div class="map-zone is-readonly" style="left:${z.x_pct}%;top:${z.y_pct}%;width:${(z.radius_pct || 12) * 2}%;aspect-ratio:1/1;--zone-color:${escapeHtml(z.color || "#e11d48")}" title="${escapeHtml(z.label)}${z.notes ? `: ${escapeHtml(z.notes)}` : ""}">
+                <span class="map-zone-label">${escapeHtml(z.label)}</span>
+              </div>`).join("")}
             ${(map_pins || []).map((p) => `
               <div class="map-pin" style="left:${p.x_pct}%;top:${p.y_pct}%;--pin-color:${escapeHtml(p.color || "#e11d48")}" title="${escapeHtml(p.label)}${p.notes ? `: ${escapeHtml(p.notes)}` : ""}">
                 <span class="map-pin-dot"></span>
